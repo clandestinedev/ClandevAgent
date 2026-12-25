@@ -1,0 +1,36 @@
+# Secrets / local configuration
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+apps/backend/storage_data/
+
+# Node / Expo
+node_modules/
+apps/mobile/.expo/
+apps/mobile/dist/
+apps/mobile/web-build/
+*.log
+
+# Test / preview artifacts
+apps/backend/.coverage
+htmlcov/
+/tmp/
+
+# Native Android / iOS generated files & signing artifacts
+apps/mobile/android/
+apps/mobile/ios/
+*.apk
+*.aab
+*.keystore
+*.jks
+*.p12
+*.mobileprovision
+local.properties
+keystore.properties
+google-services.json

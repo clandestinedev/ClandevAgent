@@ -1,0 +1,475 @@
+import { fetch as expoFetch } from 'expo/fetch';
+import { Platform } from 'react-native';
+
+import type {
+  AIConfig,
+  AIConfigInput,
+  ApiErrorPayload,
+  AuthResponse,
+  Chat,
+  ChatDetail,
+  ChatSendOptions,
+  CodeAgentRun,
+  CodeChangeSet,
+  CodeProject,
+  ConnectionTestResult,
+  DocumentTemplate,
+  DropDocJob,
+  DropDocResult,
+  Memory,
+  Message,
+  ProjectFile,
+  RuntimeConfig,
+  RuntimeResult,
+  StoredFile,
+  StoredFileKind,
+  User,
+} from '@/types/api';
+
+import { tokenStore, type TokenPair } from './storage';
+
+const DEFAULT_URL =
+  Platform.OS === 'android' ? 'http://10.0.2.2:8000/api/v1' : 'http://127.0.0.1:8000/api/v1';
+
+export const API_URL = (process.env.EXPO_PUBLIC_API_URL || DEFAULT_URL).replace(/\/+$/, '');
+
+export class ApiError extends Error {
+  status: number;
+  code: string;
+  detail?: unknown;
+
+  constructor(status: number, code: string, message?: string, detail?: unknown) {
+    super(message || code);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+    this.detail = detail;
+  }
+}
+
+let tokens: TokenPair | null = null;
+let unauthorizedHandler: (() => void) | null = null;
+let refreshInFlight: Promise<boolean> | null = null;
+
+export function setApiTokens(next: TokenPair | null): void {
+  tokens = next;
+}
+
+export function getApiTokens(): TokenPair | null {
+  return tokens;
+}
+
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  unauthorizedHandler = handler;
+}
+
+export function resolveUrl(path: string | undefined | null): string {
+  if (!path) return '';
+  if (/^https?:\/\//i.test(path)) return path;
+  try {
+    return new URL(path, new URL(API_URL).origin).toString();
+  } catch {
+    return path;
+  }
+}
+
+async function parseError(response: Response): Promise<ApiError> {
+  let payload: ApiErrorPayload | null = null;
+  try {
+    payload = (await response.json()) as ApiErrorPayload;
+  } catch {
+    // ignore non-JSON errors
+  }
+  let code = payload?.code || `http_${response.status}`;
+  let message = payload?.message || '';
+  if (Array.isArray(payload?.detail)) {
+    const first = payload.detail[0] as { loc?: unknown[]; msg?: string } | undefined;
+    code = code === `http_${response.status}` ? 'validation' : code;
+    message = first?.msg || message;
+  } else if (typeof payload?.detail === 'string' && !message) {
+    message = payload.detail;
+  }
+  if (!message) {
+    if (response.status === 401) message = 'unauthorized';
+    else if (response.status === 404) message = 'not found';
+    else message = `Request failed (${response.status})`;
+  }
+  return new ApiError(response.status, code, message, payload?.detail);
+}
+
+async function refreshTokens(): Promise<boolean> {
+  if (refreshInFlight) return refreshInFlight;
+  const current = tokens;
+  if (!current?.refreshToken) return false;
+  refreshInFlight = (async () => {
+    try {
+      const response = await fetch(`${API_URL}/auth/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ refresh_token: current.refreshToken }),
+      });
+      if (!response.ok) return false;
+      const data = (await response.json()) as AuthResponse;
+      tokens = { accessToken: data.access_token, refreshToken: data.refresh_token };
+      await tokenStore.set(tokens);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+  return refreshInFlight;
+}
+
+function authHeaders(extra?: Record<string, string>, withAuth = true): Record<string, string> {
+  const headers: Record<string, string> = { Accept: 'application/json', ...(extra || {}) };
+  if (withAuth && tokens?.accessToken) headers.Authorization = `Bearer ${tokens.accessToken}`;
+  return headers;
+}
+
+interface RequestOptions {
+  method?: string;
+  body?: unknown;
+  auth?: boolean;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}
+
+export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const { method = 'GET', body, auth = true, timeoutMs = 180000, signal } = options;
+  const isForm = typeof FormData !== 'undefined' && body instanceof FormData;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const onAbort = () => controller.abort();
+  signal?.addEventListener('abort', onAbort);
+
+  const run = async (): Promise<Response> => {
+    const headers = authHeaders(isForm ? {} : { 'Content-Type': 'application/json' }, auth);
+    return fetch(`${API_URL}${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : isForm ? (body as FormData) : JSON.stringify(body),
+      signal: controller.signal,
+    });
+  };
+
+  try {
+    let response: Response;
+    try {
+      response = await run();
+      if (response.status === 401 && auth) {
+        const refreshed = await refreshTokens();
+        if (refreshed) {
+          response = await run();
+        } else {
+          unauthorizedHandler?.();
+        }
+      }
+    } catch (error) {
+      if ((error as Error)?.name === 'AbortError') {
+        if (signal?.aborted) throw new ApiError(0, 'aborted', 'Request cancelled');
+        throw new ApiError(0, 'timeout', 'Request timed out');
+      }
+      throw new ApiError(0, 'network', 'Network request failed');
+    }
+    if (!response.ok) throw await parseError(response);
+    if (response.status === 204) return undefined as T;
+    const text = await response.text();
+    return (text ? JSON.parse(text) : undefined) as T;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
+  }
+}
+
+export interface SSEEvent {
+  event: string;
+  data: any;
+}
+
+interface StreamOptions {
+  signal?: AbortSignal;
+  onEvent: (event: SSEEvent) => void;
+}
+
+function parseSSEBlock(part: string): SSEEvent | null {
+  if (!part.trim()) return null;
+  let event = 'message';
+  const dataLines: string[] = [];
+  for (const line of part.split('\n')) {
+    if (line.startsWith('event:')) event = line.slice(6).trim();
+    else if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart());
+  }
+  if (!dataLines.length) return null;
+  const raw = dataLines.join('\n');
+  try {
+    return { event, data: JSON.parse(raw) };
+  } catch {
+    return { event, data: raw };
+  }
+}
+
+function parseSSEBuffer(buffer: string): { events: SSEEvent[]; rest: string } {
+  const normalized = buffer.replace(/\r\n/g, '\n');
+  const parts = normalized.split('\n\n');
+  const rest = parts.pop() ?? '';
+  const events = parts.map(parseSSEBlock).filter((e): e is SSEEvent => e !== null);
+  return { events, rest };
+}
+
+/** POST and consume an SSE response using expo/fetch (streaming works on native and web). */
+export async function streamRequest(path: string, body: unknown, options: StreamOptions): Promise<void> {
+  const run = async (): Promise<Response> => {
+    const headers = authHeaders({ 'Content-Type': 'application/json', Accept: 'text/event-stream' });
+    return (await expoFetch(`${API_URL}${path}`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+      signal: options.signal,
+    })) as unknown as Response;
+  };
+
+  let response: Response;
+  try {
+    response = await run();
+    if (response.status === 401) {
+      const refreshed = await refreshTokens();
+      if (refreshed) {
+        response = await run();
+      } else {
+        unauthorizedHandler?.();
+      }
+    }
+  } catch (error) {
+    if ((error as Error)?.name === 'AbortError') throw new ApiError(0, 'aborted', 'Generation stopped');
+    throw new ApiError(0, 'network', 'Network request failed');
+  }
+  if (!response.ok) throw await parseError(response);
+  await consumeSSE(response, options.onEvent);
+}
+
+async function consumeSSE(response: Response, onEvent: (evt: SSEEvent) => void): Promise<void> {
+  if (!response.body) {
+    const text = await response.text();
+    const { events } = parseSSEBuffer(text + '\n\n');
+    events.forEach(onEvent);
+    return;
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const { events, rest } = parseSSEBuffer(buffer);
+      buffer = rest;
+      for (const evt of events) onEvent(evt);
+    }
+    buffer += decoder.decode();
+    const { events } = parseSSEBuffer(buffer + '\n\n');
+    for (const evt of events) onEvent(evt);
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      // ignore
+    }
+  }
+}
+
+/** Consume an authenticated SSE endpoint via GET (used by Code Agent activity events). */
+export async function streamGet(
+  path: string,
+  options: { signal?: AbortSignal; onEvent: (evt: SSEEvent) => void },
+): Promise<void> {
+  const run = async (): Promise<Response> => {
+    const headers = authHeaders({ Accept: 'text/event-stream' });
+    return (await expoFetch(`${API_URL}${path}`, { method: 'GET', headers, signal: options.signal })) as unknown as Response;
+  };
+  let response: Response;
+  try {
+    response = await run();
+    if (response.status === 401) {
+      const refreshed = await refreshTokens();
+      if (refreshed) response = await run();
+      else unauthorizedHandler?.();
+    }
+  } catch (error) {
+    if ((error as Error)?.name === 'AbortError') throw new ApiError(0, 'aborted', 'Stream stopped');
+    throw new ApiError(0, 'network', 'Network request failed');
+  }
+  if (!response.ok) throw await parseError(response);
+  await consumeSSE(response, options.onEvent);
+}
+
+// ---------------------------------------------------------------------------
+// Auth
+// ---------------------------------------------------------------------------
+
+export const authApi = {
+  google: (idToken: string) =>
+    request<AuthResponse>('/auth/google', { method: 'POST', body: { id_token: idToken }, auth: false }),
+  me: () => request<User>('/auth/me'),
+  logout: (refreshToken?: string | null) =>
+    request<void>('/auth/logout', { method: 'POST', body: { refresh_token: refreshToken ?? null } }),
+  updateMe: (patch: Partial<Pick<User, 'locale' | 'nickname' | 'ai_nickname' | 'memory_enabled' | 'name'>>) =>
+    request<User>('/users/me', { method: 'PATCH', body: patch }),
+};
+
+// ---------------------------------------------------------------------------
+// Custom AI
+// ---------------------------------------------------------------------------
+
+export const aiApi = {
+  list: () => request<AIConfig[]>('/ai-configs'),
+  get: (id: string) => request<AIConfig>(`/ai-configs/${id}`),
+  create: (input: AIConfigInput) => request<AIConfig>('/ai-configs', { method: 'POST', body: input }),
+  update: (id: string, input: Partial<AIConfigInput>) =>
+    request<AIConfig>(`/ai-configs/${id}`, { method: 'PATCH', body: input }),
+  remove: (id: string) => request<void>(`/ai-configs/${id}`, { method: 'DELETE' }),
+  test: (input: Partial<AIConfigInput> & { id?: string }) =>
+    request<ConnectionTestResult>('/ai-configs/test', { method: 'POST', body: input, timeoutMs: 45000 }),
+};
+
+// ---------------------------------------------------------------------------
+// Files
+// ---------------------------------------------------------------------------
+
+export const filesApi = {
+  get: (id: string) => request<StoredFile>(`/files/${id}`),
+  remove: (id: string) => request<void>(`/files/${id}`, { method: 'DELETE' }),
+  uploadForm: (form: FormData, kind: StoredFileKind) =>
+    request<StoredFile>(`/files?kind=${encodeURIComponent(kind)}`, { method: 'POST', body: form, timeoutMs: 120000 }),
+};
+
+// ---------------------------------------------------------------------------
+// Chats & generations
+// ---------------------------------------------------------------------------
+
+export interface GenerationCallbacks {
+  signal?: AbortSignal;
+  onEvent: (event: SSEEvent) => void;
+}
+
+export const chatApi = {
+  list: () => request<Chat[]>('/chats'),
+  create: (title?: string) => request<Chat>('/chats', { method: 'POST', body: { title: title ?? null } }),
+  get: (id: string) => request<ChatDetail>(`/chats/${id}`),
+  rename: (id: string, title: string) => request<Chat>(`/chats/${id}`, { method: 'PATCH', body: { title } }),
+  remove: (id: string) => request<void>(`/chats/${id}`, { method: 'DELETE' }),
+  send: (
+    chatId: string,
+    input: { content: string; config_id: string; attachment_ids: string[]; options: ChatSendOptions },
+    callbacks: GenerationCallbacks,
+  ) => streamRequest(`/chats/${chatId}/messages`, input, callbacks),
+  regenerate: (
+    chatId: string,
+    input: { message_id: string; config_id: string; options: ChatSendOptions },
+    callbacks: GenerationCallbacks,
+  ) => streamRequest(`/chats/${chatId}/regenerate`, input, callbacks),
+  stop: (generationId: string) => request<{ ok: boolean }>(`/generations/${generationId}/stop`, { method: 'POST' }),
+};
+
+// ---------------------------------------------------------------------------
+// Memories
+// ---------------------------------------------------------------------------
+
+export const memoryApi = {
+  list: () => request<Memory[]>('/memories'),
+  create: (content: string) => request<Memory>('/memories', { method: 'POST', body: { content } }),
+  update: (id: string, content: string) => request<Memory>(`/memories/${id}`, { method: 'PATCH', body: { content } }),
+  remove: (id: string) => request<void>(`/memories/${id}`, { method: 'DELETE' }),
+};
+
+// ---------------------------------------------------------------------------
+// Templates (Custom Doc)
+// ---------------------------------------------------------------------------
+
+export const templateApi = {
+  list: () => request<DocumentTemplate[]>('/templates'),
+  get: (id: string) => request<DocumentTemplate>(`/templates/${id}`),
+  create: (form: FormData) =>
+    request<DocumentTemplate>('/templates', { method: 'POST', body: form, timeoutMs: 120000 }),
+  update: (
+    id: string,
+    patch: Partial<Pick<DocumentTemplate, 'name' | 'category' | 'description' | 'is_favorite' | 'is_default'>>,
+  ) => request<DocumentTemplate>(`/templates/${id}`, { method: 'PATCH', body: patch }),
+  replaceFile: (id: string, form: FormData) =>
+    request<DocumentTemplate>(`/templates/${id}/file`, { method: 'PUT', body: form, timeoutMs: 120000 }),
+  remove: (id: string) => request<void>(`/templates/${id}`, { method: 'DELETE' }),
+};
+
+// ---------------------------------------------------------------------------
+// Drop Doc
+// ---------------------------------------------------------------------------
+
+export const dropDocApi = {
+  createJob: (input: { source_file_id: string; template_id: string; model_config_id: string }) =>
+    request<DropDocJob>('/drop-doc/jobs', { method: 'POST', body: input }),
+  listJobs: () => request<DropDocJob[]>('/drop-doc/jobs'),
+  getJob: (id: string) => request<DropDocJob>(`/drop-doc/jobs/${id}`),
+  saveResult: (id: string, result: DropDocResult) =>
+    request<DropDocJob>(`/drop-doc/jobs/${id}/result`, { method: 'PATCH', body: result }),
+  cancelJob: (id: string) => request<DropDocJob>(`/drop-doc/jobs/${id}/cancel`, { method: 'POST' }),
+  exportJob: (id: string, format: 'docx' | 'pdf') =>
+    request<StoredFile>(`/drop-doc/jobs/${id}/export`, { method: 'POST', body: { format }, timeoutMs: 120000 }),
+};
+
+// ---------------------------------------------------------------------------
+// Code workspace
+// ---------------------------------------------------------------------------
+
+export const codeApi = {
+  listProjects: () => request<CodeProject[]>('/code/projects'),
+  createProject: (input: { name: string; description?: string; template?: 'blank' | 'web' | 'python' }) =>
+    request<CodeProject>('/code/projects', { method: 'POST', body: input }),
+  getProject: (id: string) => request<CodeProject>(`/code/projects/${id}`),
+  deleteProject: (id: string) => request<void>(`/code/projects/${id}`, { method: 'DELETE' }),
+  listFiles: (projectId: string) => request<ProjectFile[]>(`/code/projects/${projectId}/files`),
+  createFile: (projectId: string, input: { path: string; content?: string }) =>
+    request<ProjectFile>(`/code/projects/${projectId}/files`, { method: 'POST', body: input }),
+  updateFile: (projectId: string, fileId: string, content: string) =>
+    request<ProjectFile>(`/code/projects/${projectId}/files/${fileId}`, { method: 'PUT', body: { content } }),
+  deleteFile: (projectId: string, fileId: string) =>
+    request<void>(`/code/projects/${projectId}/files/${fileId}`, { method: 'DELETE' }),
+  assist: (projectId: string, input: { prompt: string; model_config_id: string; active_path?: string | null }, signal?: AbortSignal) =>
+    request<CodeChangeSet>(`/code/projects/${projectId}/assist`, { method: 'POST', body: input, timeoutMs: 240000, signal }),
+  listChangeSets: (projectId: string) => request<CodeChangeSet[]>(`/code/projects/${projectId}/changesets`),
+  applyChangeSet: (changeSetId: string, approveDestructive = false) =>
+    request<CodeChangeSet>(`/code/changesets/${changeSetId}/apply`, {
+      method: 'POST',
+      body: { approve_destructive: approveDestructive },
+    }),
+  rejectChangeSet: (changeSetId: string) =>
+    request<CodeChangeSet>(`/code/changesets/${changeSetId}/reject`, { method: 'POST' }),
+  undoChangeSet: (changeSetId: string) =>
+    request<CodeChangeSet>(`/code/changesets/${changeSetId}/undo`, { method: 'POST' }),
+  createAgentRun: (projectId: string, input: { prompt: string; model_config_id: string }) =>
+    request<CodeAgentRun>(`/code/projects/${projectId}/agent/runs`, { method: 'POST', body: input, timeoutMs: 60000 }),
+  listAgentRuns: (projectId: string) => request<CodeAgentRun[]>(`/code/projects/${projectId}/agent/runs`),
+  getAgentRun: (runId: string) => request<CodeAgentRun>(`/code/agent/runs/${runId}`),
+  cancelAgentRun: (runId: string) =>
+    request<CodeAgentRun>(`/code/agent/runs/${runId}/cancel`, { method: 'POST', timeoutMs: 30000 }),
+  retryAgentRun: (runId: string) =>
+    request<CodeAgentRun>(`/code/agent/runs/${runId}/retry`, { method: 'POST', timeoutMs: 60000 }),
+  streamAgentRun: (
+    runId: string,
+    options: { afterSeq?: number; signal?: AbortSignal; onEvent: (evt: SSEEvent) => void },
+  ) => streamGet(`/code/agent/runs/${runId}/events?after_seq=${options.afterSeq ?? 0}`, options),
+  exportProject: (projectId: string) =>
+    request<StoredFile>(`/code/projects/${projectId}/export`, { method: 'POST', timeoutMs: 120000 }),
+  runtimeConfig: () => request<RuntimeConfig>('/code/runtime'),
+  runProject: (projectId: string, entryPath: string) =>
+    request<RuntimeResult>(`/code/projects/${projectId}/run`, { method: 'POST', body: { entry_path: entryPath }, timeoutMs: 60000 }),
+};
+
+export async function fetchFileText(file: StoredFile): Promise<string> {
+  const response = await fetch(resolveUrl(file.content_url));
+  if (!response.ok) throw new ApiError(response.status, 'download_failed', 'Could not download file');
+  return response.text();
+}
+
+export type { Message };

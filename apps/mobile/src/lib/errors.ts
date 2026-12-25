@@ -1,0 +1,116 @@
+import { ApiError } from './api';
+
+type Translate = (key: string, vars?: Record<string, string | number>) => string;
+
+const CODE_TO_KEY: Record<string, string> = {
+  network: 'errors.network',
+  timeout: 'errors.timeout',
+  unauthorized: 'errors.unauthorized',
+  session_invalid: 'errors.unauthorized',
+  forbidden: 'errors.forbidden',
+  not_found: 'errors.notFound',
+  validation: 'errors.validation',
+  validation_error: 'errors.validation',
+  file_too_large: 'errors.fileTooLarge',
+  unsupported_file_type: 'errors.unsupportedFile',
+  storage_error: 'errors.storage',
+  provider_error: 'errors.provider',
+  provider_auth_error: 'errors.providerAuth',
+  provider_rate_limited: 'errors.providerRate',
+  provider_unreachable: 'errors.providerUnreachable',
+  provider_blocked_endpoint: 'errors.endpointBlocked',
+  endpoint_blocked: 'errors.endpointBlocked',
+  endpoint_private: 'customAi.endpointPrivate',
+  google_not_configured: 'errors.googleNotConfigured',
+  google_auth_failed: 'login.authFailed',
+  vision_not_supported: 'chat.errorVision',
+  web_search_not_supported: 'chat.errorWebSearchConfig',
+  web_search_unavailable: 'chat.errorWebSearchConfig',
+  image_generation_not_supported: 'chat.errorImageConfig',
+  too_many_files: 'errors.tooManyFiles',
+  export_failed: 'errors.exportFailed',
+  no_model: 'errors.noModel',
+  code_runtime_disabled: 'code.workspace.runtimeDisabled',
+  runtime_disabled: 'code.workspace.runtimeDisabled',
+  runtime_language_unsupported: 'code.workspace.runtimeLanguageUnsupported',
+  runtime_unavailable: 'code.workspace.runtimeUnavailable',
+  mapping_failed: 'errors.mappingFailed',
+  web_search_failed: 'errors.webSearchFailed',
+  template_in_use: 'errors.templateInUse',
+  file_in_use: 'errors.fileInUse',
+  attachment_not_found: 'errors.attachmentNotFound',
+  empty_message: 'errors.emptyMessage',
+  code_assist_failed: 'errors.codeAssistFailed',
+  file_exists: 'code.workspace.fileExists',
+  invalid_changeset_state: 'errors.badRequest',
+  entry_not_found: 'code.workspace.runtimeUnavailable',
+  image_prompt_required: 'errors.imagePromptRequired',
+  conflicting_tools: 'chat.errorConflictingTools',
+  empty_source_text: 'dropDoc.errorEmptySource',
+  template_missing: 'dropDoc.errorTemplateMissing',
+  source_file_missing: 'dropDoc.errorSourceMissing',
+  job_not_ready: 'errors.jobNotReady',
+  approval_required: 'code.agent.approvalRequiredTitle',
+  invalid_base_url: 'customAi.validationBaseUrl',
+  missing_api_key: 'customAi.validationApiKey',
+  invalid_file: 'errors.invalidFile',
+  empty_file: 'errors.emptyFile',
+  invalid_path: 'errors.invalidPath',
+  template_not_found: 'dropDoc.errorTemplateMissing',
+  stream_disconnected: 'code.agent.connectionLost',
+  server_restarted: 'code.agent.serverRestarted',
+  job_not_cancellable: 'errors.badRequest',
+  run_not_cancellable: 'errors.badRequest',
+  run_not_retryable: 'errors.badRequest',
+  ai_config_not_found: 'errors.noConfig',
+  system_config_locked: 'customAi.systemLocked',
+  chat_not_found: 'errors.notFound',
+  project_not_found: 'errors.notFound',
+  changeset_not_found: 'errors.notFound',
+  agent_run_not_found: 'errors.notFound',
+  dropdoc_not_found: 'errors.notFound',
+  file_not_found: 'errors.notFound',
+  message_not_found: 'errors.notFound',
+  template_file_not_found: 'errors.notFound',
+  cannot_regenerate: 'errors.badRequest',
+  invalid_endpoint: 'errors.endpointBlocked',
+  agent_protocol_error: 'code.workspace.assistantError',
+  tests_failed: 'code.agent.stepFailed',
+  build_failed: 'code.agent.stepFailed',
+  repair_failed: 'code.agent.stepFailed',
+  abort: '',
+  aborted: '',
+};
+
+export function describeCode(code: string | null | undefined, t: Translate, fallbackKey = 'errors.generic'): string {
+  if (!code) return t(fallbackKey);
+  const key = CODE_TO_KEY[code];
+  if (key) return t(key);
+  return t(fallbackKey);
+}
+
+export function isAbortError(error: unknown): boolean {
+  return (
+    error instanceof ApiError && (error.code === 'aborted' || error.code === 'abort') ||
+    (error instanceof Error && error.name === 'AbortError')
+  );
+}
+
+export function describeError(error: unknown, t: Translate, fallbackKey = 'errors.generic'): string {
+  if (error instanceof ApiError) {
+    if (error.code === 'aborted' || error.code === 'abort') return '';
+    const key = CODE_TO_KEY[error.code];
+    if (key) return t(key);
+    if (error.code === 'http_422') return t('errors.validation');
+    if (error.status === 0) return t('errors.network');
+    if (error.status >= 500) return t(fallbackKey);
+    if (error.message && error.message !== error.code) return error.message;
+    return t(fallbackKey);
+  }
+  if (error instanceof Error && error.message) return error.message;
+  return t(fallbackKey);
+}
+
+export function isApiErrorCode(error: unknown, ...codes: string[]): boolean {
+  return error instanceof ApiError && codes.includes(error.code);
+}
