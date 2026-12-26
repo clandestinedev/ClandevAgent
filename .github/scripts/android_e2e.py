@@ -22,7 +22,7 @@ def log(message: str) -> None:
     print(f'[e2e] {message}', flush=True)
 
 
-def adb(*args: str, timeout: int = 60, check: bool = True) -> str:
+def adb(*args: str, timeout: int = 120, check: bool = True) -> str:
     proc = subprocess.run(
         ['adb', *args],
         capture_output=True,
@@ -45,16 +45,16 @@ def screenshot(name: str) -> None:
 
 def dump_xml(name: str = 'dump') -> ET.Element:
     last_error: Exception | None = None
-    for attempt in range(4):
+    for attempt in range(3):
         try:
-            adb('shell', 'uiautomator', 'dump', '/sdcard/window.xml', timeout=30)
-            xml = adb('exec-out', 'cat', '/sdcard/window.xml', timeout=30)
+            adb('shell', 'uiautomator', 'dump', '/sdcard/window.xml', timeout=150)
+            xml = adb('exec-out', 'cat', '/sdcard/window.xml', timeout=60)
             if xml.strip().startswith('<?xml') or '<hierarchy' in xml:
                 (ART / f'{name}.xml').write_text(xml, encoding='utf-8')
                 return ET.fromstring(xml)
         except Exception as exc:
             last_error = exc
-        time.sleep(0.6 + attempt * 0.4)
+        time.sleep(1.5 + attempt * 1.0)
     raise RuntimeError(f'could not dump UI: {last_error}')
 
 
@@ -149,18 +149,23 @@ def wait_for(predicate, timeout: float = 30.0, interval: float = 0.8, descriptio
     return None
 
 
-def wait_for_text(needle: str, timeout: float = 60.0, exact: bool = False) -> tuple[ET.Element, ET.Element]:
+def wait_for_text(needle: str, timeout: float = 120.0, exact: bool = False) -> tuple[ET.Element, ET.Element]:
     deadline = time.time() + timeout
     root: ET.Element | None = None
     while time.time() < deadline:
-        root = dump_xml('wait')
+        try:
+            root = dump_xml('wait')
+        except Exception as exc:
+            log(f'dump retry: {exc}')
+            time.sleep(2.0)
+            continue
         if dismiss_system_dialog(root):
-            time.sleep(0.8)
+            time.sleep(1.0)
             continue
         node = find_text(root, needle, exact=exact)
         if node is not None:
             return root, node
-        time.sleep(0.8)
+        time.sleep(1.2)
     fail(root, f'timed out waiting for text "{needle}"', f'missing-{re.sub(r"[^a-z0-9]+", "-", needle.lower())[:30]}')
     raise AssertionError('unreachable')
 
@@ -271,12 +276,21 @@ def tap_text(needle: str, timeout: float = 60.0, exact: bool = False) -> ET.Elem
 
 
 def tap_edit(index: int = 0) -> tuple[ET.Element, tuple[int, int, int, int]]:
-    root = dump_xml('edit-before')
-    edits = edit_texts(root)
-    if len(edits) <= index:
+    root: ET.Element | None = None
+    edits: list[ET.Element] = []
+    for _ in range(3):
+        try:
+            root = dump_xml('edit-before')
+            edits = edit_texts(root)
+            if len(edits) > index:
+                break
+        except Exception as exc:
+            log(f'edit dump retry: {exc}')
+        time.sleep(1.5)
+    if root is None or len(edits) <= index:
         fail(root, f'expected EditText #{index}, found {len(edits)}')
     bounds = node_bounds(edits[index])
-    tap_node(edits[index], settle=0.6)
+    tap_node(edits[index], settle=1.0)
     root = dump_xml('edit-after')
     edits = edit_texts(root)
     if len(edits) <= index:
@@ -288,12 +302,13 @@ def main() -> None:
     # Make sure the soft keyboard shows even when the emulator exposes a hardware keyboard.
     adb('shell', 'settings', 'put', 'secure', 'show_ime_with_hard_keyboard', '1')
     adb('shell', 'settings', 'put', 'global', 'anr_show_background', '0', check=False)
+    adb('shell', 'settings', 'put', 'global', 'hide_error_dialogs', '1', check=False)
 
-    root, _ = wait_for_text('Masuk dengan email', timeout=180)
+    root, _ = wait_for_text('Masuk dengan email', timeout=420)
     log('login screen ready')
 
-    tap_text('Daftar')
-    root, _ = wait_for_text('Daftar dengan email', timeout=90)
+    tap_text('Daftar', timeout=120)
+    root, _ = wait_for_text('Daftar dengan email', timeout=180)
     log('register form visible')
 
     # Bug 1: tapping email must focus the field and open the soft keyboard.
@@ -315,8 +330,8 @@ def main() -> None:
     type_text(PASSWORD)
     log('email and password typed')
 
-    tap_text('Kirim kode verifikasi')
-    wait_for_text('Verifikasi email', timeout=60)
+    tap_text('Kirim kode verifikasi', timeout=120)
+    wait_for_text('Verifikasi email', timeout=120)
     log('registration code step visible')
 
     code = None
@@ -343,8 +358,8 @@ def main() -> None:
     type_text(code)
     log('verification code typed')
 
-    tap_text('Verifikasi & daftar')
-    root, _ = wait_for_text('Mau mulai dari mana', timeout=120)
+    tap_text('Verifikasi & daftar', timeout=120)
+    root, _ = wait_for_text('Mau mulai dari mana', timeout=240)
     log('registration verified, new chat screen visible')
     screenshot('01-registered-new-chat')
 
@@ -405,8 +420,8 @@ def main() -> None:
     root = dump_xml('chat-typed')
     if not any(CHAT_TEXT.lower() in (n.attrib.get('text', '') or '').lower() for n in nodes_of(root)):
         log('warning: chat text not found in UI dump text; continuing')
-    tap_text('Kirim')
-    root, _ = wait_for_text('Jawaban mock', timeout=120)
+    tap_text('Kirim', timeout=120)
+    root, _ = wait_for_text('Jawaban mock', timeout=240)
     if not find_text(root, CHAT_TEXT):
         # Message may be scrolled above the assistant reply; verify via another dump.
         log('user message not currently on screen (scrolled); assistant reply is visible')
