@@ -26,6 +26,7 @@ jobs:
           --health-retries 10
     env:
       E2E_DATABASE_URL: postgresql+asyncpg://clandev:clandev_dev_pw@127.0.0.1:5432/clandevagent_e2e
+      ANDROID_I_WANT_MY_TCG: 'yes'
     steps:
       - uses: actions/checkout@v4
 
@@ -97,13 +98,16 @@ jobs:
       - name: Run Android E2E on emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 36
-          target: google_apis
+          api-level: 35
+          target: default
           arch: x86_64
           profile: pixel_6
+          cores: 4
+          ram-size: 2048
+          emulator-boot-timeout: 1800
           force-avd-creation: true
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -memory 2048
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           script: |
             adb install -r apps/mobile/android/app/build/outputs/apk/release/app-release.apk
             adb shell pm clear id.clandev.agent || true
