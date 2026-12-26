@@ -149,7 +149,9 @@ def wait_for(predicate, timeout: float = 30.0, interval: float = 0.8, descriptio
     return None
 
 
-def wait_for_text(needle: str, timeout: float = 120.0, exact: bool = False) -> tuple[ET.Element, ET.Element]:
+def wait_for_any_text(
+    needles: list[str], timeout: float = 120.0, exact: bool = False
+) -> tuple[ET.Element, ET.Element]:
     deadline = time.time() + timeout
     root: ET.Element | None = None
     while time.time() < deadline:
@@ -162,12 +164,18 @@ def wait_for_text(needle: str, timeout: float = 120.0, exact: bool = False) -> t
         if dismiss_system_dialog(root):
             time.sleep(1.0)
             continue
-        node = find_text(root, needle, exact=exact)
-        if node is not None:
-            return root, node
+        for needle in needles:
+            node = find_text(root, needle, exact=exact)
+            if node is not None:
+                return root, node
         time.sleep(1.2)
-    fail(root, f'timed out waiting for text "{needle}"', f'missing-{re.sub(r"[^a-z0-9]+", "-", needle.lower())[:30]}')
+    label = needles[0].lower().replace(' ', '-')[:30]
+    fail(root, f'timed out waiting for any text {needles}', f'missing-{label}')
     raise AssertionError('unreachable')
+
+
+def wait_for_text(needle: str, timeout: float = 120.0, exact: bool = False) -> tuple[ET.Element, ET.Element]:
+    return wait_for_any_text([needle], timeout=timeout, exact=exact)
 
 
 def edit_texts(root: ET.Element) -> list[ET.Element]:
@@ -259,8 +267,8 @@ def type_text(value: str) -> None:
     time.sleep(0.5)
 
 
-def tap_text(needle: str, timeout: float = 60.0, exact: bool = False) -> ET.Element:
-    root, node = wait_for_text(needle, timeout=timeout, exact=exact)
+def tap_any_text(needles: list[str], timeout: float = 60.0, exact: bool = False) -> ET.Element:
+    root, node = wait_for_any_text(needles, timeout=timeout, exact=exact)
     # If the keyboard covers the target, scroll it into view before tapping.
     ktop = keyboard_top()
     if ktop is not None and node_bounds(node)[3] > ktop:
@@ -268,11 +276,15 @@ def tap_text(needle: str, timeout: float = 60.0, exact: bool = False) -> ET.Elem
             adb('shell', 'input', 'swipe', '540', str(int(screen_size()[1] * 0.55)), '540', str(int(screen_size()[1] * 0.25)), '300')
             time.sleep(0.8)
             root = dump_xml('scroll')
-            node = find_text(root, needle, exact=exact) or node
+            node = next((n for needle in needles if (n := find_text(root, needle, exact=exact)) is not None), node)
             if node_bounds(node)[3] <= ktop:
                 break
     tap_node(node)
     return node
+
+
+def tap_text(needle: str, timeout: float = 60.0, exact: bool = False) -> ET.Element:
+    return tap_any_text([needle], timeout=timeout, exact=exact)
 
 
 def tap_edit(index: int = 0) -> tuple[ET.Element, tuple[int, int, int, int]]:
@@ -304,11 +316,11 @@ def main() -> None:
     adb('shell', 'settings', 'put', 'global', 'anr_show_background', '0', check=False)
     adb('shell', 'settings', 'put', 'global', 'hide_error_dialogs', '1', check=False)
 
-    root, _ = wait_for_text('Masuk dengan email', timeout=420)
+    root, _ = wait_for_any_text(['Sign in with email', 'Masuk dengan email'], timeout=600)
     log('login screen ready')
 
-    tap_text('Daftar', timeout=120)
-    root, _ = wait_for_text('Daftar dengan email', timeout=180)
+    tap_any_text(['New here? Create account', 'Belum punya akun? Daftar'], timeout=180)
+    root, _ = wait_for_any_text(['Create account with email', 'Daftar dengan email'], timeout=180)
     log('register form visible')
 
     # Bug 1: tapping email must focus the field and open the soft keyboard.
@@ -330,8 +342,8 @@ def main() -> None:
     type_text(PASSWORD)
     log('email and password typed')
 
-    tap_text('Kirim kode verifikasi', timeout=120)
-    wait_for_text('Verifikasi email', timeout=120)
+    tap_any_text(['Send verification code', 'Kirim kode verifikasi'], timeout=180)
+    wait_for_any_text(['Verify your email', 'Verifikasi email'], timeout=180)
     log('registration code step visible')
 
     code = None
@@ -358,10 +370,9 @@ def main() -> None:
     type_text(code)
     log('verification code typed')
 
-    tap_text('Verifikasi & daftar', timeout=120)
-    root, _ = wait_for_text('Mau mulai dari mana', timeout=240)
+    tap_any_text(['Verify & create account', 'Verifikasi & daftar'], timeout=180)
+    root, _ = wait_for_any_text(['Where should we start today', 'Mau mulai dari mana'], timeout=300)
     log('registration verified, new chat screen visible')
-    screenshot('01-registered-new-chat')
 
     # Bug 2: chat composer must stay above keyboard and tab bar should hide while typing.
     tap_edit(0)
@@ -386,7 +397,7 @@ def main() -> None:
 
     send_nodes = [
         n for n in nodes_of(root)
-        if n.attrib.get('content-desc') == 'Kirim' or node_label(n) == 'Kirim'
+        if n.attrib.get('content-desc') in ('Send', 'Kirim') or node_label(n) in ('Send', 'Kirim')
     ]
     if not send_nodes:
         fail(root, 'send button not found while keyboard open', 'no-send-button')
@@ -399,7 +410,6 @@ def main() -> None:
     if find_text(root, 'Drop Doc') or find_text(root, 'Settings'):
         fail(root, 'bottom tab bar is still visible while keyboard is open', 'tabbar-visible-keyboard')
     log(f'composer visible above keyboard: composer_bottom={cy2}, send_bottom={sy2}, keyboard_top={ktop}')
-    screenshot('02-chat-keyboard-open')
 
     # Closing the keyboard restores the normal layout and tab bar.
     adb('shell', 'input', 'keyevent', '4')
@@ -410,7 +420,6 @@ def main() -> None:
     if not edit_texts(root):
         fail(root, 'chat composer missing after keyboard closed', 'no-composer-closed')
     log('keyboard closed, tab bar restored')
-    screenshot('03-chat-keyboard-closed')
 
     # Send a message with the keyboard open.
     tap_edit(0)
@@ -420,13 +429,19 @@ def main() -> None:
     root = dump_xml('chat-typed')
     if not any(CHAT_TEXT.lower() in (n.attrib.get('text', '') or '').lower() for n in nodes_of(root)):
         log('warning: chat text not found in UI dump text; continuing')
-    tap_text('Kirim', timeout=120)
-    root, _ = wait_for_text('Jawaban mock', timeout=240)
+    send_nodes = [
+        n for n in nodes_of(root)
+        if n.attrib.get('content-desc') in ('Send', 'Kirim') or node_label(n) in ('Send', 'Kirim')
+    ]
+    if send_nodes:
+        tap_node(send_nodes[0], settle=1.0)
+    else:
+        tap_any_text(['Send', 'Kirim'], timeout=120)
+    root, _ = wait_for_text('Jawaban mock', timeout=300)
     if not find_text(root, CHAT_TEXT):
         # Message may be scrolled above the assistant reply; verify via another dump.
         log('user message not currently on screen (scrolled); assistant reply is visible')
     log('chat message sent and assistant streamed a reply')
-    screenshot('04-chat-sent')
     print('ANDROID_E2E_PASS', flush=True)
 
 
