@@ -349,6 +349,199 @@ async def test_gmail_otp_input_validation_and_delivery_failure(client: httpx.Asy
     assert rows == "0"
 
 
+async def test_email_password_registration_login_and_upgrade(client: httpx.AsyncClient, fake_provider):
+    from tests.fake_provider import LAST_EMAIL
+
+    weak = await client.post(
+        "/auth/register/request",
+        json={"email": "new.register@gmail.com", "password": "short1"},
+    )
+    assert weak.status_code == 400 and weak.json()["code"] == "weak_password"
+    assert _query_test_db("select count(*) from email_login_codes").strip() == "0"
+
+    requested = await client.post(
+        "/auth/register/request",
+        json={"email": "  New.Register@Gmail.com ", "password": "Secret123!"},
+    )
+    assert requested.status_code == 200, requested.text
+    assert requested.json() == {"ok": True, "expires_in": 600, "resend_after": 60}
+    sent = LAST_EMAIL["body"]
+    assert sent["to"] == ["new.register@gmail.com"]
+    assert "Verifikasi" in sent["subject"]
+    code = re.search(r"untuk mendaftar: (\d{6})", sent["text"]).group(1)
+    assert code not in requested.text
+
+    row = _query_test_db(
+        "select purpose, password_hash, code_hash from email_login_codes where email = 'new.register@gmail.com'"
+    ).strip()
+    purpose, password_hash, code_hash = row.split("|")
+    assert purpose == "register"
+    assert password_hash.startswith("scrypt$") and "Secret123!" not in password_hash
+    assert code_hash != code and len(code_hash) == 64
+
+    wrong_code = "000000" if code != "000000" else "111111"
+    wrong = await client.post(
+        "/auth/register/verify",
+        json={"email": "new.register@gmail.com", "code": wrong_code},
+    )
+    assert wrong.status_code == 400 and wrong.json()["code"] == "code_invalid"
+
+    verified = await client.post(
+        "/auth/register/verify",
+        headers={"User-Agent": "pytest-register"},
+        json={"email": "new.register@gmail.com", "code": code},
+    )
+    assert verified.status_code == 200, verified.text
+    auth = verified.json()
+    assert auth["user"]["email"] == "new.register@gmail.com"
+    assert auth["user"]["name"] == "New Register"
+    user_id = auth["user"]["id"]
+
+    headers = {"Authorization": f"Bearer {auth['access_token']}"}
+    configs = (await client.get("/ai-configs", headers=headers)).json()
+    assert len(configs) == 1 and configs[0]["is_system"] is True
+
+    stored = _query_test_db(
+        "select password_hash from users where email = 'new.register@gmail.com'"
+    ).strip()
+    assert stored.startswith("scrypt$") and "Secret123!" not in stored
+
+    reuse = await client.post(
+        "/auth/register/verify",
+        json={"email": "new.register@gmail.com", "code": code},
+    )
+    assert reuse.status_code == 400 and reuse.json()["code"] == "code_invalid"
+
+    duplicate = await client.post(
+        "/auth/register/request",
+        json={"email": "new.register@gmail.com", "password": "OtherPass123"},
+    )
+    assert duplicate.status_code == 409 and duplicate.json()["code"] == "email_already_registered"
+
+    login = await client.post(
+        "/auth/login",
+        headers={"User-Agent": "pytest-password-login"},
+        json={"email": "new.register@gmail.com", "password": "Secret123!"},
+    )
+    assert login.status_code == 200, login.text
+    assert login.json()["user"]["id"] == user_id
+
+    bad_password = await client.post(
+        "/auth/login",
+        json={"email": "new.register@gmail.com", "password": "WrongPass123"},
+    )
+    assert bad_password.status_code == 401 and bad_password.json()["code"] == "invalid_credentials"
+    missing_user = await client.post(
+        "/auth/login",
+        json={"email": "missing.user@gmail.com", "password": "Secret123!"},
+    )
+    assert missing_user.status_code == 401 and missing_user.json()["code"] == "invalid_credentials"
+    bad_email = await client.post("/auth/login", json={"email": "not-an-email", "password": "Secret123!"})
+    assert bad_email.status_code == 400 and bad_email.json()["code"] == "invalid_email"
+
+    # Email login code remains available and keeps the password intact.
+    otp_request = await client.post("/auth/email/request", json={"email": "new.register@gmail.com"})
+    assert otp_request.status_code == 200, otp_request.text
+    otp_code = re.search(r"untuk masuk: (\d{6})", LAST_EMAIL["body"]["text"]).group(1)
+    otp_verify = await client.post(
+        "/auth/email/verify",
+        json={"email": "new.register@gmail.com", "code": otp_code},
+    )
+    assert otp_verify.status_code == 200, otp_verify.text
+    assert otp_verify.json()["user"]["id"] == user_id
+    assert _query_test_db(
+        "select password_hash from users where email = 'new.register@gmail.com'"
+    ).strip() == stored
+
+    # Existing passwordless OTP accounts can add a password without losing data.
+    legacy_req = await client.post("/auth/email/request", json={"email": "legacy.otp@gmail.com"})
+    assert legacy_req.status_code == 200
+    legacy_code = re.search(r"untuk masuk: (\d{6})", LAST_EMAIL["body"]["text"]).group(1)
+    legacy = await client.post(
+        "/auth/email/verify",
+        json={"email": "legacy.otp@gmail.com", "code": legacy_code},
+    )
+    assert legacy.status_code == 200, legacy.text
+    legacy_id = legacy.json()["user"]["id"]
+    assert _query_test_db(
+        "select coalesce(password_hash, '') from users where email = 'legacy.otp@gmail.com'"
+    ).strip() == ""
+
+    upgrade_req = await client.post(
+        "/auth/register/request",
+        json={"email": "legacy.otp@gmail.com", "password": "LegacyPass123"},
+    )
+    assert upgrade_req.status_code == 200, upgrade_req.text
+    upgrade_code = re.search(r"untuk mendaftar: (\d{6})", LAST_EMAIL["body"]["text"]).group(1)
+    upgraded = await client.post(
+        "/auth/register/verify",
+        json={"email": "legacy.otp@gmail.com", "code": upgrade_code},
+    )
+    assert upgraded.status_code == 200, upgraded.text
+    assert upgraded.json()["user"]["id"] == legacy_id
+    legacy_login = await client.post(
+        "/auth/login",
+        json={"email": "legacy.otp@gmail.com", "password": "LegacyPass123"},
+    )
+    assert legacy_login.status_code == 200 and legacy_login.json()["user"]["id"] == legacy_id
+
+
+async def test_registration_attempt_limit_expiry_and_delivery_failure(client: httpx.AsyncClient, fake_provider):
+    from tests.fake_provider import LAST_EMAIL
+
+    await client.post(
+        "/auth/register/request",
+        json={"email": "max.register@gmail.com", "password": "Secret123!"},
+    )
+    code = re.search(r"untuk mendaftar: (\d{6})", LAST_EMAIL["body"]["text"]).group(1)
+    wrong_code = "000000" if code != "000000" else "111111"
+    for _ in range(4):
+        response = await client.post(
+            "/auth/register/verify",
+            json={"email": "max.register@gmail.com", "code": wrong_code},
+        )
+        assert response.status_code == 400 and response.json()["code"] == "code_invalid"
+    exhausted = await client.post(
+        "/auth/register/verify",
+        json={"email": "max.register@gmail.com", "code": wrong_code},
+    )
+    assert exhausted.status_code == 429 and exhausted.json()["code"] == "code_too_many_attempts"
+    after_lock = await client.post(
+        "/auth/register/verify",
+        json={"email": "max.register@gmail.com", "code": code},
+    )
+    assert after_lock.status_code == 400 and after_lock.json()["code"] == "code_invalid"
+
+    await client.post(
+        "/auth/register/request",
+        json={"email": "expired.register@gmail.com", "password": "Secret123!"},
+    )
+    expired_code = re.search(r"untuk mendaftar: (\d{6})", LAST_EMAIL["body"]["text"]).group(1)
+    _query_test_db(
+        "update email_login_codes set expires_at = now() - interval '1 minute' "
+        "where email = 'expired.register@gmail.com'"
+    )
+    expired = await client.post(
+        "/auth/register/verify",
+        json={"email": "expired.register@gmail.com", "code": expired_code},
+    )
+    assert expired.status_code == 400 and expired.json()["code"] == "code_expired"
+
+    failed = await client.post(
+        "/auth/register/request",
+        json={"email": "fail.register@gmail.com", "password": "Secret123!"},
+    )
+    assert failed.status_code == 502 and failed.json()["code"] == "email_delivery_failed"
+    rows = _query_test_db(
+        "select count(*) from email_login_codes where email = 'fail.register@gmail.com'"
+    ).strip()
+    assert rows == "0"
+    users = _query_test_db(
+        "select count(*) from users where email in ('expired.register@gmail.com', 'max.register@gmail.com')"
+    ).strip()
+    assert users == "0"
+
+
 async def test_builtin_free_model_for_every_user_is_encrypted_locked_and_usable(
     client: httpx.AsyncClient, fake_provider
 ):

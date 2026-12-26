@@ -189,7 +189,7 @@ def _sql(value: str) -> str:
 async def login_user(client: httpx.AsyncClient, email: str = "user@clandev.id", name: str = "Test User") -> dict:
     """Create a user + session directly in the test DB and mint real API tokens.
 
-    Production signs in with a Gmail OTP; tests seed credentials at the database
+    Production signs in with an email verification code; tests seed credentials at the database
     layer so every HTTP request still goes through the real bearer auth dependency.
     """
     from app.core.security import create_access_token, hash_token, new_refresh_token

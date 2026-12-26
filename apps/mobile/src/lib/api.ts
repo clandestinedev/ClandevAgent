@@ -323,6 +323,24 @@ export const authApi = {
       body: { email, code },
       auth: false,
     }),
+  requestRegistrationCode: (email: string, password: string) =>
+    request<EmailCodeRequestResponse>('/auth/register/request', {
+      method: 'POST',
+      body: { email, password },
+      auth: false,
+    }),
+  verifyRegistrationCode: (email: string, code: string) =>
+    request<AuthResponse>('/auth/register/verify', {
+      method: 'POST',
+      body: { email, code },
+      auth: false,
+    }),
+  loginWithPassword: (email: string, password: string) =>
+    request<AuthResponse>('/auth/login', {
+      method: 'POST',
+      body: { email, password },
+      auth: false,
+    }),
   me: () => request<User>('/auth/me'),
   logout: (refreshToken?: string | null) =>
     request<void>('/auth/logout', { method: 'POST', body: { refresh_token: refreshToken ?? null } }),

@@ -32,7 +32,8 @@ class Settings(BaseSettings):
     resend_api_url: str = "https://api.resend.com/emails"
     email_from: str = "noreply@clandev.id"
     email_from_name: str = "ClandevAgent"
-    email_allowed_domains: str = "gmail.com,googlemail.com"
+    # Empty allows any valid email address; configure comma-separated domains to restrict.
+    email_allowed_domains: str = ""
     email_code_ttl_minutes: int = 10
     email_code_resend_seconds: int = 60
     email_code_max_attempts: int = 5

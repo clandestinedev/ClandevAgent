@@ -3,7 +3,6 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
-  Platform,
   ScrollView,
   StyleSheet,
   View,
@@ -22,6 +21,7 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Screen } from '@/components/ui/Screen';
 import { Skeleton } from '@/components/ui/Shimmer';
+import { useKeyboardVisible } from '@/hooks/useKeyboardVisible';
 import { useModelConfigs } from '@/hooks/useModelConfigs';
 import { useI18n } from '@/i18n';
 import {
@@ -78,6 +78,7 @@ export default function ChatConversationScreen() {
   const chatId = String(params.id || '');
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const keyboardVisible = useKeyboardVisible();
   const { t } = useI18n();
   const { user } = useAuth();
   const { showToast } = useToast();
@@ -673,7 +674,7 @@ export default function ChatConversationScreen() {
       {header}
       <KeyboardAvoidingView
         style={{ flex: 1 }}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior="padding"
         keyboardVerticalOffset={0}
       >
         <ScrollView
@@ -681,6 +682,7 @@ export default function ChatConversationScreen() {
           style={{ flex: 1 }}
           contentContainerStyle={styles.messages}
           keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
           showsVerticalScrollIndicator={false}
           onScroll={(e) => {
             const { layoutMeasurement, contentOffset, contentSize } = e.nativeEvent;
@@ -769,7 +771,7 @@ export default function ChatConversationScreen() {
           }}
           aiName={aiName}
           canSend={!!(input.trim() || pending.length) && !uploading && !streaming}
-          bottomInset={insets.bottom}
+          bottomInset={keyboardVisible ? 0 : insets.bottom}
         />
       </KeyboardAvoidingView>
 

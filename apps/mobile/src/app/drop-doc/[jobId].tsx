@@ -389,7 +389,7 @@ export default function DropDocResultScreen() {
   return (
     <Screen topInset testID="dropdoc-result-screen">
       {header}
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={0}>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding" keyboardVerticalOffset={0}>
       <ScrollView
         style={{ flex: 1 }}
         contentContainerStyle={styles.scroll}

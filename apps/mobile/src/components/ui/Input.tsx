@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useState } from 'react';
+import React, { forwardRef, useState } from 'react';
 import {
   StyleSheet,
   TextInput,
@@ -24,20 +24,23 @@ export interface InputProps extends Omit<TextInputProps, 'style'> {
   optionalLabel?: string;
 }
 
-export function Input({
-  label,
-  hint,
-  error,
-  leftIcon,
-  rightElement,
-  containerStyle,
-  inputStyle,
-  multiline,
-  optionalLabel,
-  onFocus,
-  onBlur,
-  ...rest
-}: InputProps) {
+export const Input = forwardRef<React.ComponentRef<typeof TextInput>, InputProps>(function Input(
+  {
+    label,
+    hint,
+    error,
+    leftIcon,
+    rightElement,
+    containerStyle,
+    inputStyle,
+    multiline,
+    optionalLabel,
+    onFocus,
+    onBlur,
+    ...rest
+  },
+  ref,
+) {
   const [focused, setFocused] = useState(false);
   const borderColor = error ? colors.danger : focused ? colors.primary : colors.border;
 
@@ -64,14 +67,19 @@ export function Input({
         ]}
       >
         {leftIcon ? (
-          <Ionicons
-            name={leftIcon}
-            size={17}
-            color={focused ? colors.primaryGlow : colors.textSecondary}
-            style={multiline ? styles.iconMultiline : undefined}
-          />
+          <View
+            pointerEvents="none"
+            style={multiline ? styles.iconWrapMultiline : styles.iconWrap}
+          >
+            <Ionicons
+              name={leftIcon}
+              size={17}
+              color={focused ? colors.primaryGlow : colors.textSecondary}
+            />
+          </View>
         ) : null}
         <TextInput
+          ref={ref}
           {...rest}
           multiline={multiline}
           onFocus={(e) => {
@@ -87,6 +95,7 @@ export function Input({
           cursorColor={colors.primaryGlow}
           style={[
             styles.input,
+            leftIcon && styles.inputWithIcon,
             multiline && styles.inputMultiline,
             rest.editable === false && { opacity: 0.6 },
             inputStyle,
@@ -108,7 +117,7 @@ export function Input({
       ) : null}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   labelRow: {
@@ -118,6 +127,7 @@ const styles = StyleSheet.create({
     marginBottom: 5,
   },
   field: {
+    position: 'relative',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
@@ -136,6 +146,19 @@ const styles = StyleSheet.create({
     shadowRadius: 10,
     shadowOffset: { width: 0, height: 0 },
   },
+  iconWrap: {
+    position: 'absolute',
+    left: 11,
+    top: 0,
+    bottom: 0,
+    justifyContent: 'center',
+  },
+  iconWrapMultiline: {
+    position: 'absolute',
+    left: 11,
+    top: 9,
+    justifyContent: 'center',
+  },
   input: {
     flex: 1,
     color: colors.text,
@@ -148,13 +171,13 @@ const styles = StyleSheet.create({
       ? ({ outlineStyle: 'none' } as object)
       : {}),
   },
+  inputWithIcon: {
+    paddingLeft: 25,
+  },
   inputMultiline: {
     minHeight: 80,
     textAlignVertical: 'top',
     paddingTop: 0,
-  },
-  iconMultiline: {
-    marginTop: 2,
   },
   right: {
     alignItems: 'center',

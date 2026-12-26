@@ -269,7 +269,7 @@ export default function CustomDocEditScreen() {
   return (
     <Screen topInset testID="custom-doc-edit-screen">
       {header}
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={0}>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding" keyboardVerticalOffset={0}>
       <ScrollView
         style={{ flex: 1 }}
         contentContainerStyle={styles.scroll}

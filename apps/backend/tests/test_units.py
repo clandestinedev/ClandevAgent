@@ -78,11 +78,26 @@ def test_email_otp_helpers():
     assert len(hashed) == 64 and "123456" not in hashed
     assert email_otp.verify_login_code_hash("user@gmail.com", "123456", hashed)
     assert not email_otp.verify_login_code_hash("user@gmail.com", "654321", hashed)
+    assert email_otp.verify_login_code_hash("user@gmail.com", "123456", hashed, "register") is False
 
     rendered = email_otp.build_login_email_html("123456", 10)
     assert "123456" in rendered and "10 menit" in rendered
     text = email_otp.build_login_email_text("123456", 10)
-    assert "123456" in text and "10 menit" in text
+    assert "123456" in text and "10 menit" in text and "untuk masuk: 123456" in text
+    register_text = email_otp.build_login_email_text("654321", 10, "register")
+    assert "untuk mendaftar: 654321" in register_text
+
+    from app.services.passwords import hash_password, validate_password, verify_password
+
+    credentials = hash_password("Secret123!")
+    assert credentials.startswith("scrypt$") and "Secret123!" not in credentials
+    assert verify_password("Secret123!", credentials)
+    assert not verify_password("Wrong123!", credentials)
+    assert not verify_password("Secret123!", None)
+    for weak in ("short", "allletters", "12345678"):
+        with pytest.raises(AppError) as exc_info:
+            validate_password(weak)
+        assert exc_info.value.code == "weak_password"
 
 
 def test_production_safety_requires_resend_and_default_ai_credentials():

@@ -5,6 +5,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppText } from '@/components/ui/AppText';
+import { useKeyboardVisible } from '@/hooks/useKeyboardVisible';
 import { useI18n } from '@/i18n';
 import { colors, fonts, layout, radii } from '@/theme';
 
@@ -26,6 +27,9 @@ const TAB_CONFIG: Record<
 export function BottomTabBar({ state, emitter, navigateToTab }: BottomTabBarProps) {
   const insets = useSafeAreaInsets();
   const { t } = useI18n();
+  const keyboardVisible = useKeyboardVisible();
+
+  if (keyboardVisible) return null;
 
   return (
     <View style={[styles.wrap, { paddingBottom: insets.bottom }]}>

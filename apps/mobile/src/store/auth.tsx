@@ -16,6 +16,8 @@ interface AuthContextValue {
   user: User | null;
   locale: Locale;
   signInWithEmailCode: (email: string, code: string) => Promise<void>;
+  signInWithPassword: (email: string, password: string) => Promise<void>;
+  signUpWithEmailCode: (email: string, code: string) => Promise<void>;
   logout: () => Promise<void>;
   setLocale: (locale: Locale) => Promise<void>;
   updateProfile: (
@@ -123,6 +125,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [applyAuthResponse],
   );
 
+  const signInWithPassword = useCallback(
+    async (email: string, password: string) => {
+      const data = await authApi.loginWithPassword(email, password);
+      await applyAuthResponse(data);
+    },
+    [applyAuthResponse],
+  );
+
+  const signUpWithEmailCode = useCallback(
+    async (email: string, code: string) => {
+      const data = await authApi.verifyRegistrationCode(email, code);
+      await applyAuthResponse(data);
+    },
+    [applyAuthResponse],
+  );
+
   const logout = useCallback(async () => {
     const current = getApiTokens();
     try {
@@ -171,12 +189,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       user,
       locale,
       signInWithEmailCode,
+      signInWithPassword,
+      signUpWithEmailCode,
       logout,
       setLocale,
       updateProfile,
       refreshProfile,
     }),
-    [status, user, locale, signInWithEmailCode, logout, setLocale, updateProfile, refreshProfile],
+    [
+      status,
+      user,
+      locale,
+      signInWithEmailCode,
+      signInWithPassword,
+      signUpWithEmailCode,
+      logout,
+      setLocale,
+      updateProfile,
+      refreshProfile,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

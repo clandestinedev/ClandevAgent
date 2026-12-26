@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { AppText } from '@/components/ui/AppText';
 import { Button } from '@/components/ui/Button';
@@ -15,16 +15,24 @@ import { colors, fonts, radii, shadows } from '@/theme';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+type Mode = 'login' | 'register' | 'otp';
+
 export default function LoginScreen() {
   const { t } = useI18n();
-  const { signInWithEmailCode } = useAuth();
-  const [step, setStep] = useState<'email' | 'code'>('email');
+  const { signInWithEmailCode, signInWithPassword, signUpWithEmailCode } = useAuth();
+  const [mode, setMode] = useState<Mode>('login');
+  const [codeStep, setCodeStep] = useState(false);
   const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [cooldown, setCooldown] = useState(0);
   const [expiresIn, setExpiresIn] = useState(600);
+  const emailRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const passwordRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const codeRef = useRef<React.ComponentRef<typeof TextInput>>(null);
 
   useEffect(() => {
     if (cooldown <= 0) return;
@@ -32,19 +40,77 @@ export default function LoginScreen() {
     return () => clearTimeout(timer);
   }, [cooldown]);
 
-  const handleRequestCode = async (resend = false) => {
-    if (busy || (resend && cooldown > 0)) return;
-    const cleanEmail = email.trim().toLowerCase();
-    if (!EMAIL_PATTERN.test(cleanEmail)) {
+  useEffect(() => {
+    if (!codeStep) return;
+    // Focus after the new input mounts; Android sometimes ignores autoFocus during a step swap.
+    const timer = setTimeout(() => codeRef.current?.focus(), 180);
+    return () => clearTimeout(timer);
+  }, [codeStep, mode]);
+
+  const switchMode = (next: Mode) => {
+    if (busy) return;
+    setMode(next);
+    setCodeStep(false);
+    setCode('');
+    setError(null);
+    setCooldown(0);
+    setShowPassword(false);
+    setTimeout(() => emailRef.current?.focus(), 140);
+  };
+
+  const cleanEmail = () => email.trim().toLowerCase();
+
+  const validateEmail = (): string | null => {
+    const value = cleanEmail();
+    if (!EMAIL_PATTERN.test(value)) {
       setError(t('login.invalidEmail'));
-      return;
+      return null;
     }
+    return value;
+  };
+
+  const validatePassword = (): boolean => {
+    if (!password) {
+      setError(t('login.invalidPassword'));
+      return false;
+    }
+    if (mode === 'register') {
+      if (password.length < 8 || password.length > 128 || !/[A-Za-z]/.test(password) || !/\d/.test(password)) {
+        setError(t('login.weakPassword'));
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const handlePasswordLogin = async () => {
+    if (busy) return;
+    const value = validateEmail();
+    if (!value || !validatePassword()) return;
     setBusy(true);
     setError(null);
     try {
-      const result = await authApi.requestEmailCode(cleanEmail);
-      setEmail(cleanEmail);
-      setStep('code');
+      await signInWithPassword(value, password);
+    } catch (err) {
+      setError(describeError(err, t, 'login.authFailed'));
+      setBusy(false);
+    }
+  };
+
+  const handleRequestCode = async (resend = false) => {
+    if (busy || (resend && cooldown > 0)) return;
+    const value = validateEmail();
+    if (!value) return;
+    if (mode === 'register' && !validatePassword()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const result =
+        mode === 'register'
+          ? await authApi.requestRegistrationCode(value, password)
+          : await authApi.requestEmailCode(value);
+      setEmail(value);
+      setCodeStep(true);
       setCode('');
       setExpiresIn(result.expires_in || 600);
       setCooldown(result.resend_after ?? 60);
@@ -65,7 +131,11 @@ export default function LoginScreen() {
     setBusy(true);
     setError(null);
     try {
-      await signInWithEmailCode(email.trim().toLowerCase(), cleanCode);
+      if (mode === 'register') {
+        await signUpWithEmailCode(cleanEmail(), cleanCode);
+      } else {
+        await signInWithEmailCode(cleanEmail(), cleanCode);
+      }
     } catch (err) {
       setError(describeError(err, t, 'login.authFailed'));
       setBusy(false);
@@ -73,13 +143,200 @@ export default function LoginScreen() {
   };
 
   const handleChangeEmail = () => {
-    setStep('email');
+    setCodeStep(false);
     setCode('');
     setError(null);
     setCooldown(0);
+    setTimeout(() => emailRef.current?.focus(), 140);
   };
 
   const expiryMinutes = Math.max(1, Math.round(expiresIn / 60));
+
+  const header = (() => {
+    if (mode === 'login') {
+      return {
+        icon: 'log-in-outline' as const,
+        title: t('login.loginTitle'),
+        desc: t('login.loginDesc'),
+      };
+    }
+    if (mode === 'register') {
+      return codeStep
+        ? {
+            icon: 'keypad-outline' as const,
+            title: t('login.registerCodeTitle'),
+            desc: t('login.registerCodeSent', { email }),
+          }
+        : {
+            icon: 'person-add-outline' as const,
+            title: t('login.registerTitle'),
+            desc: t('login.registerDesc'),
+          };
+    }
+    return codeStep
+      ? {
+          icon: 'keypad-outline' as const,
+          title: t('login.otpCodeTitle'),
+          desc: t('login.otpCodeSent', { email }),
+        }
+      : {
+          icon: 'mail-outline' as const,
+          title: t('login.otpTitle'),
+          desc: t('login.otpDesc'),
+        };
+  })();
+
+  const renderEmailField = () => (
+    <Input
+      ref={emailRef}
+      testID={
+        mode === 'register' ? 'register-email-input' : mode === 'otp' ? 'otp-email-input' : 'login-email-input'
+      }
+      label={t('login.emailLabel')}
+      leftIcon="mail-outline"
+      placeholder={t('login.emailPlaceholder')}
+      value={email}
+      onChangeText={(value) => {
+        setEmail(value);
+        if (error) setError(null);
+      }}
+      autoCapitalize="none"
+      autoCorrect={false}
+      autoComplete="email"
+      textContentType="emailAddress"
+      keyboardType="email-address"
+      returnKeyType="next"
+      blurOnSubmit={false}
+      onSubmitEditing={() => passwordRef.current?.focus()}
+      editable={!busy}
+    />
+  );
+
+  const renderPasswordField = () => (
+    <Input
+      ref={passwordRef}
+      testID={mode === 'register' ? 'register-password-input' : 'login-password-input'}
+      label={t('login.passwordLabel')}
+      leftIcon="lock-closed-outline"
+      placeholder={t('login.passwordPlaceholder')}
+      value={password}
+      onChangeText={(value) => {
+        setPassword(value);
+        if (error) setError(null);
+      }}
+      secureTextEntry={!showPassword}
+      autoCapitalize="none"
+      autoCorrect={false}
+      autoComplete={mode === 'register' ? 'new-password' : 'password'}
+      textContentType={mode === 'register' ? 'newPassword' : 'password'}
+      returnKeyType="done"
+      onSubmitEditing={() => {
+        if (mode === 'register') void handleRequestCode();
+        else void handlePasswordLogin();
+      }}
+      editable={!busy}
+      hint={mode === 'register' ? t('login.passwordHint') : undefined}
+      rightElement={
+        <Pressable
+          testID="login-toggle-password"
+          accessibilityRole="button"
+          accessibilityLabel={showPassword ? t('login.hidePassword') : t('login.showPassword')}
+          onPress={() => setShowPassword((value) => !value)}
+          hitSlop={8}
+        >
+          <Ionicons
+            name={showPassword ? 'eye-off-outline' : 'eye-outline'}
+            size={18}
+            color={colors.textSecondary}
+          />
+        </Pressable>
+      }
+    />
+  );
+
+  const renderCodeField = () => (
+    <Input
+      ref={codeRef}
+      testID={mode === 'register' ? 'register-code-input' : 'login-code-input'}
+      label={t('login.codeLabel')}
+      placeholder={t('login.codePlaceholder')}
+      value={code}
+      onChangeText={(value) => {
+        setCode(value.replace(/\D/g, '').slice(0, 6));
+        if (error) setError(null);
+      }}
+      keyboardType="number-pad"
+      inputMode="numeric"
+      maxLength={6}
+      autoComplete="one-time-code"
+      textContentType="oneTimeCode"
+      returnKeyType="done"
+      onSubmitEditing={() => void handleVerify()}
+      editable={!busy}
+      inputStyle={styles.codeInput}
+    />
+  );
+
+  const renderCodeActions = () => (
+    <View style={styles.codeActions}>
+      <Pressable
+        testID={mode === 'register' ? 'register-resend-button' : 'login-resend-button'}
+        accessibilityRole="button"
+        accessibilityState={{ disabled: busy || cooldown > 0 }}
+        disabled={busy || cooldown > 0}
+        onPress={() => void handleRequestCode(true)}
+        hitSlop={6}
+      >
+        <AppText
+          variant="smallMedium"
+          color={cooldown > 0 ? colors.textSecondary : colors.primaryGlow}
+          style={{ opacity: cooldown > 0 ? 0.75 : 1 }}
+        >
+          {cooldown > 0 ? t('login.resendIn', { seconds: cooldown }) : t('login.resendCta')}
+        </AppText>
+      </Pressable>
+      <Pressable
+        testID={mode === 'register' ? 'register-change-email-button' : 'login-change-email-button'}
+        accessibilityRole="button"
+        disabled={busy}
+        onPress={handleChangeEmail}
+        hitSlop={6}
+      >
+        <AppText variant="smallMedium" color={colors.textSecondary}>
+          {t('login.changeEmail')}
+        </AppText>
+      </Pressable>
+    </View>
+  );
+
+  const renderLinks = (primaryTestID: string, primaryLabel: string, onPrimary: () => void, primaryAccent = true, secondary?: { testID: string; label: string; onPress: () => void }) => (
+    <View style={styles.linkRow}>
+      <Pressable
+        testID={primaryTestID}
+        accessibilityRole="button"
+        disabled={busy}
+        onPress={onPrimary}
+        hitSlop={6}
+      >
+        <AppText variant="smallMedium" color={primaryAccent ? colors.primaryGlow : colors.textSecondary}>
+          {primaryLabel}
+        </AppText>
+      </Pressable>
+      {secondary ? (
+        <Pressable
+          testID={secondary.testID}
+          accessibilityRole="button"
+          disabled={busy}
+          onPress={secondary.onPress}
+          hitSlop={6}
+        >
+          <AppText variant="smallMedium" color={colors.textSecondary}>
+            {secondary.label}
+          </AppText>
+        </Pressable>
+      ) : null}
+    </View>
+  );
 
   return (
     <ScreenScroll topInset bottomInset contentContainerStyle={styles.scroll} testID="login-screen">
@@ -120,134 +377,127 @@ export default function LoginScreen() {
         ) : null}
 
         <View style={styles.formCard}>
-          {step === 'email' ? (
+          <View style={styles.formHeader}>
+            <View style={styles.stepIcon}>
+              <Ionicons name={header.icon} size={18} color={colors.primaryGlow} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <AppText variant="h3">{header.title}</AppText>
+              <AppText variant="small" color={colors.textSecondary} style={{ marginTop: 2 }}>
+                {header.desc}
+              </AppText>
+            </View>
+          </View>
+
+          {mode === 'login' ? (
             <>
-              <View style={styles.formHeader}>
-                <View style={styles.stepIcon}>
-                  <Ionicons name="mail-outline" size={18} color={colors.primaryGlow} />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <AppText variant="h3">{t('login.emailTitle')}</AppText>
-                  <AppText variant="small" color={colors.textSecondary} style={{ marginTop: 2 }}>
-                    {t('login.emailDesc')}
-                  </AppText>
-                </View>
-              </View>
-
-              <Input
-                testID="login-email-input"
-                label={t('login.emailLabel')}
-                leftIcon="mail-outline"
-                placeholder={t('login.emailPlaceholder')}
-                value={email}
-                onChangeText={(value) => {
-                  setEmail(value);
-                  if (error) setError(null);
-                }}
-                autoCapitalize="none"
-                autoCorrect={false}
-                autoComplete="email"
-                textContentType="emailAddress"
-                keyboardType="email-address"
-                returnKeyType="send"
-                onSubmitEditing={() => void handleRequestCode()}
-                editable={!busy}
-              />
-
+              {renderEmailField()}
+              {renderPasswordField()}
               <Button
-                testID="login-request-code-button"
-                label={busy ? t('login.sendingCode') : t('login.gmailCta')}
+                testID="login-submit-button"
+                label={busy ? t('login.loggingIn') : t('login.loginCta')}
+                icon="log-in-outline"
+                fullWidth
+                size="lg"
+                loading={busy}
+                onPress={() => void handlePasswordLogin()}
+              />
+              {renderLinks(
+                'login-go-register-button',
+                t('login.goRegister'),
+                () => switchMode('register'),
+                true,
+                {
+                  testID: 'login-go-otp-button',
+                  label: t('login.goOtp'),
+                  onPress: () => switchMode('otp'),
+                },
+              )}
+            </>
+          ) : null}
+
+          {mode === 'register' && !codeStep ? (
+            <>
+              {renderEmailField()}
+              {renderPasswordField()}
+              <Button
+                testID="register-request-code-button"
+                label={busy ? t('login.sendingCode') : t('login.registerCta')}
+                icon="mail-outline"
+                fullWidth
+                size="lg"
+                loading={busy}
+                onPress={() => void handleRequestCode()}
+              />
+              {renderLinks('register-go-login-button', t('login.goLogin'), () => switchMode('login'))}
+            </>
+          ) : null}
+
+          {mode === 'register' && codeStep ? (
+            <>
+              {renderCodeField()}
+              <Button
+                testID="register-verify-button"
+                label={busy ? t('login.registerVerifying') : t('login.registerVerifyCta')}
+                icon="checkmark-circle-outline"
+                fullWidth
+                size="lg"
+                loading={busy}
+                onPress={() => void handleVerify()}
+              />
+              {renderCodeActions()}
+              <AppText variant="small" color={colors.textSecondary} align="center" style={styles.formNote}>
+                {t('login.codeExpiryNote', { minutes: expiryMinutes })}
+              </AppText>
+              {renderLinks('register-back-login-button', t('login.goLogin'), () => switchMode('login'))}
+            </>
+          ) : null}
+
+          {mode === 'otp' && !codeStep ? (
+            <>
+              {renderEmailField()}
+              <Button
+                testID="otp-request-code-button"
+                label={busy ? t('login.sendingCode') : t('login.otpCta')}
                 icon="arrow-forward"
                 fullWidth
                 size="lg"
                 loading={busy}
                 onPress={() => void handleRequestCode()}
               />
-
-              <AppText variant="small" color={colors.textSecondary} align="center" style={styles.formNote}>
-                {t('login.gmailOnlyNote')}
-              </AppText>
+              {renderLinks(
+                'otp-go-login-button',
+                t('login.goLogin'),
+                () => switchMode('login'),
+                true,
+                {
+                  testID: 'otp-go-register-button',
+                  label: t('login.goRegister'),
+                  onPress: () => switchMode('register'),
+                },
+              )}
             </>
-          ) : (
+          ) : null}
+
+          {mode === 'otp' && codeStep ? (
             <>
-              <View style={styles.formHeader}>
-                <View style={styles.stepIcon}>
-                  <Ionicons name="keypad-outline" size={18} color={colors.primaryGlow} />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <AppText variant="h3">{t('login.codeTitle')}</AppText>
-                  <AppText variant="small" color={colors.textSecondary} style={{ marginTop: 2 }}>
-                    {t('login.codeSent', { email })}
-                  </AppText>
-                </View>
-              </View>
-
-              <Input
-                testID="login-code-input"
-                label={t('login.codeLabel')}
-                placeholder={t('login.codePlaceholder')}
-                value={code}
-                onChangeText={(value) => {
-                  setCode(value.replace(/\D/g, '').slice(0, 6));
-                  if (error) setError(null);
-                }}
-                keyboardType="number-pad"
-                inputMode="numeric"
-                maxLength={6}
-                autoComplete="one-time-code"
-                textContentType="oneTimeCode"
-                returnKeyType="done"
-                onSubmitEditing={() => void handleVerify()}
-                editable={!busy}
-                autoFocus
-                inputStyle={styles.codeInput}
-              />
-
+              {renderCodeField()}
               <Button
                 testID="login-verify-button"
-                label={busy ? t('login.verifying') : t('login.verifyCta')}
+                label={busy ? t('login.verifying') : t('login.otpVerifyCta')}
                 icon="log-in-outline"
                 fullWidth
                 size="lg"
                 loading={busy}
                 onPress={() => void handleVerify()}
               />
-
-              <View style={styles.codeActions}>
-                <Pressable
-                  testID="login-resend-button"
-                  accessibilityRole="button"
-                  accessibilityState={{ disabled: busy || cooldown > 0 }}
-                  disabled={busy || cooldown > 0}
-                  onPress={() => void handleRequestCode(true)}
-                  hitSlop={6}
-                >
-                  <AppText
-                    variant="smallMedium"
-                    color={cooldown > 0 ? colors.textSecondary : colors.primaryGlow}
-                    style={{ opacity: cooldown > 0 ? 0.75 : 1 }}
-                  >
-                    {cooldown > 0 ? t('login.resendIn', { seconds: cooldown }) : t('login.resendCta')}
-                  </AppText>
-                </Pressable>
-                <Pressable
-                  testID="login-change-email-button"
-                  accessibilityRole="button"
-                  disabled={busy}
-                  onPress={handleChangeEmail}
-                  hitSlop={6}
-                >
-                  <AppText variant="smallMedium" color={colors.textSecondary}>
-                    {t('login.changeEmail')}
-                  </AppText>
-                </Pressable>
-              </View>
-
+              {renderCodeActions()}
               <AppText variant="small" color={colors.textSecondary} align="center" style={styles.formNote}>
                 {t('login.codeExpiryNote', { minutes: expiryMinutes })}
               </AppText>
+              {renderLinks('otp-back-login-button', t('login.goLogin'), () => switchMode('login'))}
             </>
-          )}
+          ) : null}
         </View>
 
         <View style={styles.securityRow}>
@@ -365,6 +615,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    paddingHorizontal: 2,
+  },
+  linkRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 8,
     paddingHorizontal: 2,
   },
   formNote: {

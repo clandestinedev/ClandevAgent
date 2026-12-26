@@ -1,5 +1,7 @@
 import React from 'react';
 import {
+  KeyboardAvoidingView,
+  Platform,
   ScrollView,
   StyleSheet,
   View,
@@ -59,26 +61,29 @@ export function ScreenScroll({
 }) {
   const insets = useSafeAreaInsets();
   return (
-    <ScrollView
-      testID={testID}
-      style={styles.root}
-      contentContainerStyle={[styles.scrollContent, contentContainerStyle]}
-      keyboardShouldPersistTaps="handled"
-      showsVerticalScrollIndicator={false}
-      refreshControl={refreshControl}
-    >
-      <View
-        style={[
-          styles.column,
-          {
-            paddingTop: topInset ? insets.top : 0,
-            paddingBottom: bottomInset ? insets.bottom : 0,
-          },
-        ]}
+    <KeyboardAvoidingView style={styles.root} behavior="padding" keyboardVerticalOffset={0}>
+      <ScrollView
+        testID={testID}
+        style={styles.root}
+        contentContainerStyle={[styles.scrollContent, contentContainerStyle]}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+        showsVerticalScrollIndicator={false}
+        refreshControl={refreshControl}
       >
-        {children}
-      </View>
-    </ScrollView>
+        <View
+          style={[
+            styles.column,
+            {
+              paddingTop: topInset ? insets.top : 0,
+              paddingBottom: bottomInset ? insets.bottom : 0,
+            },
+          ]}
+        >
+          {children}
+        </View>
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 
