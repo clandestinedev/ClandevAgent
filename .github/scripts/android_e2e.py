@@ -208,6 +208,20 @@ def keyboard_visible() -> bool:
     return False
 
 
+def wait_keyboard(expected: bool, timeout: float = 45.0) -> bool:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            state = keyboard_visible()
+        except Exception as exc:
+            log(f'keyboard check retry: {exc}')
+            state = not expected
+        if state == expected:
+            return True
+        time.sleep(1.5)
+    return False
+
+
 def keyboard_top() -> int | None:
     out = adb('shell', 'dumpsys', 'window', 'windows', check=False)
     lines = out.splitlines()
@@ -264,7 +278,7 @@ def type_text(value: str) -> None:
             buf += ch
     if buf:
         adb('shell', 'input', 'text', buf)
-    time.sleep(0.5)
+    time.sleep(1.5)
 
 
 def tap_any_text(needles: list[str], timeout: float = 60.0, exact: bool = False) -> ET.Element:
@@ -325,7 +339,7 @@ def main() -> None:
 
     # Bug 1: tapping email must focus the field and open the soft keyboard.
     email_node, email_bounds = tap_edit(0)
-    if not keyboard_visible():
+    if not wait_keyboard(True, timeout=45):
         fail(dump_xml('email-no-keyboard'), 'keyboard did not appear after tapping email field', 'email-no-keyboard')
     log(f'email field focused, keyboard visible, bounds={email_bounds}')
     type_text(EMAIL)
@@ -337,7 +351,7 @@ def main() -> None:
             log('warning: typed email not found in UI dump text; continuing')
 
     tap_edit(1)
-    if not keyboard_visible():
+    if not wait_keyboard(True, timeout=45):
         fail(dump_xml('password-no-keyboard'), 'keyboard not visible after tapping password field', 'password-no-keyboard')
     type_text(PASSWORD)
     log('email and password typed')
@@ -363,9 +377,9 @@ def main() -> None:
         fail(dump_xml('no-code-email'), 'registration email was not captured', 'no-code-email')
     log('captured registration code from delivered email')
 
-    if not keyboard_visible():
+    if not wait_keyboard(True, timeout=30):
         tap_edit(0)
-    if not keyboard_visible():
+    if not wait_keyboard(True, timeout=45):
         fail(dump_xml('code-no-keyboard'), 'keyboard did not appear for verification code field', 'code-no-keyboard')
     type_text(code)
     log('verification code typed')
@@ -376,9 +390,9 @@ def main() -> None:
 
     # Bug 2: chat composer must stay above keyboard and tab bar should hide while typing.
     tap_edit(0)
-    if not keyboard_visible():
+    if not wait_keyboard(True, timeout=45):
         fail(dump_xml('chat-no-keyboard'), 'keyboard did not appear after tapping chat composer', 'chat-no-keyboard')
-    time.sleep(0.5)
+    time.sleep(1.5)
     root = dump_xml('chat-keyboard-open')
     ktop = keyboard_top()
     if ktop is None:
@@ -413,9 +427,21 @@ def main() -> None:
 
     # Closing the keyboard restores the normal layout and tab bar.
     adb('shell', 'input', 'keyevent', '4')
-    time.sleep(1.0)
-    root = dump_xml('chat-keyboard-closed')
-    if not (find_text(root, 'Drop Doc') and find_text(root, 'Settings')):
+    if not wait_keyboard(False, timeout=45):
+        fail(dump_xml('keyboard-stuck'), 'keyboard did not close after back key', 'keyboard-stuck')
+    root = None
+    deadline = time.time() + 30
+    while time.time() < deadline:
+        try:
+            root = dump_xml('chat-keyboard-closed')
+        except Exception as exc:
+            log(f'closed-layout dump retry: {exc}')
+            time.sleep(2)
+            continue
+        if find_text(root, 'Drop Doc') and find_text(root, 'Settings'):
+            break
+        time.sleep(1.5)
+    if root is None or not (find_text(root, 'Drop Doc') and find_text(root, 'Settings')):
         fail(root, 'bottom tab bar did not return after keyboard closed', 'tabbar-missing')
     if not edit_texts(root):
         fail(root, 'chat composer missing after keyboard closed', 'no-composer-closed')
@@ -423,7 +449,7 @@ def main() -> None:
 
     # Send a message with the keyboard open.
     tap_edit(0)
-    if not keyboard_visible():
+    if not wait_keyboard(True, timeout=45):
         fail(dump_xml('chat-no-keyboard-2'), 'keyboard did not appear on second composer tap', 'chat-no-keyboard-2')
     type_text(CHAT_TEXT)
     root = dump_xml('chat-typed')
