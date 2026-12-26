@@ -284,30 +284,38 @@ def wait_keyboard(expected: bool, timeout: float = 45.0) -> bool:
 def keyboard_top() -> int | None:
     out = adb('shell', 'dumpsys', 'window', 'windows', check=False)
     lines = out.splitlines()
-    for index, line in enumerate(lines):
-        low = line.lower()
-        if 'window{' not in low:
-            continue
-        if 'inputmethod' not in low and 'input_method' not in low and 'gboard' not in low and 'latinime' not in low:
-            continue
-        for j in range(index, min(index + 100, len(lines))):
-            m = re.search(r'mFrame=\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]', lines[j])
-            if m:
-                x1, y1, x2, y2 = map(int, m.groups())
-                if y2 > y1 and y1 > 0:
-                    return y1
-            m = re.search(r'mFrame=Rect\((-?\d+),\s*(-?\d+)\s*-\s*(-?\d+),\s*(-?\d+)\)', lines[j])
-            if m:
-                x1, y1, x2, y2 = map(int, m.groups())
-                if y2 > y1 and y1 > 0:
-                    return y1
-    # Fallback: IME insets line from window dump.
+    # Split the dump into window blocks. The IME block contains mIsImWindow=true.
+    blocks: list[list[str]] = []
+    current: list[str] = []
     for line in lines:
-        m = re.search(r'ime.*?frame=\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]', line.lower())
-        if m:
-            y1, y2 = int(m.group(2)), int(m.group(4))
-            if y2 > y1 and y1 > 0:
-                return y1
+        if line.startswith('  Window #'):
+            if current:
+                blocks.append(current)
+            current = [line]
+        elif current:
+            current.append(line)
+    if current:
+        blocks.append(current)
+    for block in blocks:
+        text = '\n'.join(block)
+        if 'mIsImWindow=true' not in text:
+            continue
+        frame_match = re.search(
+            r'frame=\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]', text
+        )
+        frame_top = int(frame_match.group(2)) if frame_match else 0
+        inset_match = re.search(r'mGivenContentInsets=\[(-?\d+),(-?\d+)\]', text)
+        if inset_match:
+            inset_top = int(inset_match.group(2))
+            if inset_top > 0:
+                return frame_top + inset_top
+        touch_match = re.search(r'touchable region=SkRegion\(\((-?\d+),(-?\d+),(-?\d+),(-?\d+)\)\)', text)
+        if touch_match:
+            top = int(touch_match.group(2))
+            if top > 0:
+                return top
+        if frame_top > 0:
+            return frame_top
     return None
 
 
@@ -490,6 +498,12 @@ def main() -> None:
     log('registration verified, new chat screen visible')
 
     # Bug 2: chat composer must stay above keyboard and tab bar should hide while typing.
+    time.sleep(1.0)
+    if keyboard_visible():
+        adb('shell', 'input', 'keyevent', '4')
+        wait_keyboard(False, timeout=45)
+        time.sleep(1.0)
+    root = dump_xml('new-chat-settled')
     edits = edit_texts(root)
     if not edits:
         fail(root, 'chat composer not found on new chat screen', 'new-chat-composer')
