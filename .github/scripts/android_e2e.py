@@ -404,6 +404,15 @@ def main() -> None:
     tap_any_text(['New here? Create account', 'Belum punya akun? Daftar'], timeout=180)
     root, _ = wait_for_any_text(['Create account with email', 'Daftar dengan email'], timeout=180)
     log('register form visible')
+
+    # Android may auto-focus the first input while the mode swaps; settle to a known
+    # keyboard-hidden state and read fresh bounds before testing the email tap.
+    time.sleep(1.0)
+    if keyboard_visible():
+        adb('shell', 'input', 'keyevent', '4')
+        wait_keyboard(False, timeout=45)
+        time.sleep(1.0)
+    root = dump_xml('register-form-settled')
     edits = edit_texts(root)
     if len(edits) < 2:
         fail(root, f'expected email + password fields, found {len(edits)} EditText', 'register-fields')
@@ -421,14 +430,23 @@ def main() -> None:
     log(f'email field focused, keyboard visible, bounds={email_bounds}')
     type_text(EMAIL)
 
-    # Avoid uiautomator dumps while an input is focused; tap the saved password coords.
+    # Read fresh keyboard-open bounds, then tap the password field.
+    root = dump_xml('after-email')
+    edits = edit_texts(root)
+    if len(edits) < 2:
+        fail(root, f'password field missing after typing email (found {len(edits)} EditText)', 'after-email-fields')
+    password_bounds = node_bounds(edits[1])
     tap_bounds(password_bounds, settle=0.8)
     if not wait_keyboard(True, timeout=30):
         fail(dump_xml('password-no-keyboard'), 'keyboard not visible after tapping password field', 'password-no-keyboard')
     type_text(PASSWORD)
     log('email and password typed')
 
-    # The form is compact enough that the send button stays above the keyboard.
+    root = dump_xml('after-password')
+    send_button = clickable_label_node(root, ['Send verification code', 'Kirim kode verifikasi'])
+    if send_button is None:
+        fail(root, 'send verification code button missing after typing password', 'after-password-button')
+    send_bounds = node_bounds(send_button)
     ktop_before_send = keyboard_top()
     log(f'send button bounds={send_bounds}, keyboard_top={ktop_before_send}')
     tap_bounds(send_bounds, settle=1.0)
