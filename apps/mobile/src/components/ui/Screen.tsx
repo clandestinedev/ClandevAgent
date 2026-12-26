@@ -60,33 +60,33 @@ export function ScreenScroll({
   testID?: string;
 }) {
   const insets = useSafeAreaInsets();
-  return (
-    <KeyboardAvoidingView
+  const scroll = (
+    <ScrollView
+      testID={testID}
       style={styles.root}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      keyboardVerticalOffset={0}
+      contentContainerStyle={[styles.scrollContent, contentContainerStyle]}
+      keyboardShouldPersistTaps="handled"
+      removeClippedSubviews={false}
+      showsVerticalScrollIndicator={false}
+      refreshControl={refreshControl}
     >
-      <ScrollView
-        testID={testID}
-        style={styles.root}
-        contentContainerStyle={[styles.scrollContent, contentContainerStyle]}
-        keyboardShouldPersistTaps="handled"
-        removeClippedSubviews={false}
-        showsVerticalScrollIndicator={false}
-        refreshControl={refreshControl}
+      <View
+        style={[
+          styles.column,
+          {
+            paddingTop: topInset ? insets.top : 0,
+            paddingBottom: bottomInset ? insets.bottom : 0,
+          },
+        ]}
       >
-        <View
-          style={[
-            styles.column,
-            {
-              paddingTop: topInset ? insets.top : 0,
-              paddingBottom: bottomInset ? insets.bottom : 0,
-            },
-          ]}
-        >
-          {children}
-        </View>
-      </ScrollView>
+        {children}
+      </View>
+    </ScrollView>
+  );
+  if (Platform.OS !== 'ios') return scroll;
+  return (
+    <KeyboardAvoidingView style={styles.root} behavior="padding" keyboardVerticalOffset={0}>
+      {scroll}
     </KeyboardAvoidingView>
   );
 }

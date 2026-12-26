@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { forwardRef, useState } from 'react';
+import React, { forwardRef } from 'react';
 import {
   StyleSheet,
   TextInput,
@@ -35,14 +35,11 @@ export const Input = forwardRef<React.ComponentRef<typeof TextInput>, InputProps
     inputStyle,
     multiline,
     optionalLabel,
-    onFocus,
-    onBlur,
     ...rest
   },
   ref,
 ) {
-  const [focused, setFocused] = useState(false);
-  const borderColor = error ? colors.danger : focused ? colors.primary : colors.border;
+  const borderColor = error ? colors.danger : colors.border;
 
   return (
     <View style={containerStyle}>
@@ -63,7 +60,6 @@ export const Input = forwardRef<React.ComponentRef<typeof TextInput>, InputProps
           styles.field,
           multiline && styles.fieldMultiline,
           { borderColor, backgroundColor: colors.surface },
-          focused && styles.focused,
         ]}
       >
         {leftIcon ? (
@@ -74,7 +70,7 @@ export const Input = forwardRef<React.ComponentRef<typeof TextInput>, InputProps
             <Ionicons
               name={leftIcon}
               size={17}
-              color={focused ? colors.primaryGlow : colors.textSecondary}
+              color={colors.textSecondary}
             />
           </View>
         ) : null}
@@ -82,14 +78,6 @@ export const Input = forwardRef<React.ComponentRef<typeof TextInput>, InputProps
           ref={ref}
           {...rest}
           multiline={multiline}
-          onFocus={(e) => {
-            setFocused(true);
-            onFocus?.(e);
-          }}
-          onBlur={(e) => {
-            setFocused(false);
-            onBlur?.(e);
-          }}
           placeholderTextColor="rgba(165, 161, 181, 0.55)"
           selectionColor={colors.primaryGlow}
           cursorColor={colors.primaryGlow}
@@ -139,12 +127,6 @@ const styles = StyleSheet.create({
   fieldMultiline: {
     alignItems: 'flex-start',
     paddingVertical: 9,
-  },
-  focused: {
-    shadowColor: colors.primary,
-    shadowOpacity: 0.18,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 0 },
   },
   iconWrap: {
     position: 'absolute',
