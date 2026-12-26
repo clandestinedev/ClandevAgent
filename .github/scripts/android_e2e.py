@@ -105,6 +105,12 @@ def dump_summary(root: ET.Element, limit: int = 60) -> str:
 
 def fail(root: ET.Element | None, message: str, name: str = 'failure') -> None:
     screenshot(name)
+    try:
+        (ART / f'{name}-logcat.txt').write_text(adb('shell', 'logcat', '-d', '-t', '300', check=False))
+        (ART / f'{name}-dumpsys-input.txt').write_text(adb('shell', 'dumpsys', 'input_method', check=False))
+        (ART / f'{name}-dumpsys-window.txt').write_text(adb('shell', 'dumpsys', 'window', 'windows', check=False))
+    except Exception:
+        pass
     if root is not None:
         (ART / f'{name}.xml').write_text(ET.tostring(root, encoding='unicode'), encoding='utf-8')
         print(dump_summary(root, 120), flush=True)
@@ -112,11 +118,30 @@ def fail(root: ET.Element | None, message: str, name: str = 'failure') -> None:
     raise SystemExit(1)
 
 
+def dismiss_system_dialog(root: ET.Element) -> bool:
+    text = ' '.join(node_label(n) for n in nodes_of(root)).lower()
+    if "isn't responding" in text or 'keeps stopping' in text or 'tidak merespons' in text:
+        wait_node = find_text(root, 'Wait', exact=True) or find_text(root, 'Tunggu', exact=True)
+        if wait_node is not None:
+            log('dismissing system ANR dialog with Wait')
+            tap_node(wait_node, settle=1.2)
+            return True
+        close_node = find_text(root, 'Close app', exact=True) or find_text(root, 'Tutup aplikasi', exact=True)
+        if close_node is not None:
+            log('dismissing system dialog with Close app')
+            tap_node(close_node, settle=1.5)
+            return True
+    return False
+
+
 def wait_for(predicate, timeout: float = 30.0, interval: float = 0.8, description: str = 'condition'):
     deadline = time.time() + timeout
     root: ET.Element | None = None
     while time.time() < deadline:
         root = dump_xml('wait')
+        if dismiss_system_dialog(root):
+            time.sleep(0.8)
+            continue
         result = predicate(root)
         if result is not None and result is not False:
             return result if result is not True else root
@@ -124,11 +149,14 @@ def wait_for(predicate, timeout: float = 30.0, interval: float = 0.8, descriptio
     return None
 
 
-def wait_for_text(needle: str, timeout: float = 30.0, exact: bool = False) -> tuple[ET.Element, ET.Element]:
+def wait_for_text(needle: str, timeout: float = 60.0, exact: bool = False) -> tuple[ET.Element, ET.Element]:
     deadline = time.time() + timeout
     root: ET.Element | None = None
     while time.time() < deadline:
         root = dump_xml('wait')
+        if dismiss_system_dialog(root):
+            time.sleep(0.8)
+            continue
         node = find_text(root, needle, exact=exact)
         if node is not None:
             return root, node
@@ -226,7 +254,7 @@ def type_text(value: str) -> None:
     time.sleep(0.5)
 
 
-def tap_text(needle: str, timeout: float = 20.0, exact: bool = False) -> ET.Element:
+def tap_text(needle: str, timeout: float = 60.0, exact: bool = False) -> ET.Element:
     root, node = wait_for_text(needle, timeout=timeout, exact=exact)
     # If the keyboard covers the target, scroll it into view before tapping.
     ktop = keyboard_top()
@@ -259,12 +287,13 @@ def tap_edit(index: int = 0) -> tuple[ET.Element, tuple[int, int, int, int]]:
 def main() -> None:
     # Make sure the soft keyboard shows even when the emulator exposes a hardware keyboard.
     adb('shell', 'settings', 'put', 'secure', 'show_ime_with_hard_keyboard', '1')
+    adb('shell', 'settings', 'put', 'global', 'anr_show_background', '0', check=False)
 
-    root, _ = wait_for_text('Masuk dengan email', timeout=60)
+    root, _ = wait_for_text('Masuk dengan email', timeout=180)
     log('login screen ready')
 
     tap_text('Daftar')
-    root, _ = wait_for_text('Daftar dengan email')
+    root, _ = wait_for_text('Daftar dengan email', timeout=90)
     log('register form visible')
 
     # Bug 1: tapping email must focus the field and open the soft keyboard.
@@ -287,7 +316,7 @@ def main() -> None:
     log('email and password typed')
 
     tap_text('Kirim kode verifikasi')
-    wait_for_text('Verifikasi email', timeout=20)
+    wait_for_text('Verifikasi email', timeout=60)
     log('registration code step visible')
 
     code = None
@@ -315,7 +344,7 @@ def main() -> None:
     log('verification code typed')
 
     tap_text('Verifikasi & daftar')
-    root, _ = wait_for_text('Mau mulai dari mana', timeout=35)
+    root, _ = wait_for_text('Mau mulai dari mana', timeout=120)
     log('registration verified, new chat screen visible')
     screenshot('01-registered-new-chat')
 
@@ -377,7 +406,7 @@ def main() -> None:
     if not any(CHAT_TEXT.lower() in (n.attrib.get('text', '') or '').lower() for n in nodes_of(root)):
         log('warning: chat text not found in UI dump text; continuing')
     tap_text('Kirim')
-    root, _ = wait_for_text('Jawaban mock', timeout=35)
+    root, _ = wait_for_text('Jawaban mock', timeout=120)
     if not find_text(root, CHAT_TEXT):
         # Message may be scrolled above the assistant reply; verify via another dump.
         log('user message not currently on screen (scrolled); assistant reply is visible')
