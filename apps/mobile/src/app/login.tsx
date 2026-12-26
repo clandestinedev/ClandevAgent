@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, TextInput, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText } from '@/components/ui/AppText';
 import { Button } from '@/components/ui/Button';
@@ -30,22 +30,12 @@ export default function LoginScreen() {
   const [error, setError] = useState<string | null>(null);
   const [cooldown, setCooldown] = useState(0);
   const [expiresIn, setExpiresIn] = useState(600);
-  const emailRef = useRef<React.ComponentRef<typeof TextInput>>(null);
-  const passwordRef = useRef<React.ComponentRef<typeof TextInput>>(null);
-  const codeRef = useRef<React.ComponentRef<typeof TextInput>>(null);
 
   useEffect(() => {
     if (cooldown <= 0) return;
     const timer = setTimeout(() => setCooldown((seconds) => Math.max(0, seconds - 1)), 1000);
     return () => clearTimeout(timer);
   }, [cooldown]);
-
-  useEffect(() => {
-    if (!codeStep) return;
-    // Focus after the new input mounts; Android sometimes ignores autoFocus during a step swap.
-    const timer = setTimeout(() => codeRef.current?.focus(), 180);
-    return () => clearTimeout(timer);
-  }, [codeStep, mode]);
 
   const switchMode = (next: Mode) => {
     if (busy) return;
@@ -55,7 +45,6 @@ export default function LoginScreen() {
     setError(null);
     setCooldown(0);
     setShowPassword(false);
-    setTimeout(() => emailRef.current?.focus(), 140);
   };
 
   const cleanEmail = () => email.trim().toLowerCase();
@@ -147,7 +136,6 @@ export default function LoginScreen() {
     setCode('');
     setError(null);
     setCooldown(0);
-    setTimeout(() => emailRef.current?.focus(), 140);
   };
 
   const expiryMinutes = Math.max(1, Math.round(expiresIn / 60));
@@ -188,7 +176,6 @@ export default function LoginScreen() {
 
   const renderEmailField = () => (
     <Input
-      ref={emailRef}
       testID={
         mode === 'register' ? 'register-email-input' : mode === 'otp' ? 'otp-email-input' : 'login-email-input'
       }
@@ -205,16 +192,12 @@ export default function LoginScreen() {
       autoComplete="email"
       textContentType="emailAddress"
       keyboardType="email-address"
-      returnKeyType="next"
-      blurOnSubmit={false}
-      onSubmitEditing={() => passwordRef.current?.focus()}
       editable={!busy}
     />
   );
 
   const renderPasswordField = () => (
     <Input
-      ref={passwordRef}
       testID={mode === 'register' ? 'register-password-input' : 'login-password-input'}
       label={t('login.passwordLabel')}
       leftIcon="lock-closed-outline"
@@ -256,7 +239,6 @@ export default function LoginScreen() {
 
   const renderCodeField = () => (
     <Input
-      ref={codeRef}
       testID={mode === 'register' ? 'register-code-input' : 'login-code-input'}
       label={t('login.codeLabel')}
       placeholder={t('login.codePlaceholder')}

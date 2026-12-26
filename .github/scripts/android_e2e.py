@@ -195,6 +195,23 @@ def tap_node(node: ET.Element, settle: float = 0.8) -> None:
     time.sleep(settle)
 
 
+def tap_bounds(bounds: tuple[int, int, int, int], settle: float = 0.8) -> None:
+    x1, y1, x2, y2 = bounds
+    adb('shell', 'input', 'tap', str((x1 + x2) // 2), str((y1 + y2) // 2))
+    time.sleep(settle)
+
+
+def clickable_label_node(root: ET.Element, needles: list[str]) -> ET.Element | None:
+    lows = [n.lower() for n in needles]
+    for node in nodes_of(root):
+        if node.attrib.get('clickable') != 'true':
+            continue
+        label = node_label(node).lower()
+        if any(low in label for low in lows):
+            return node
+    return None
+
+
 def keyboard_visible() -> bool:
     out = adb('shell', 'dumpsys', 'input_method', check=False)
     match = re.search(r'mInputShown=(true|false)', out)
@@ -336,27 +353,34 @@ def main() -> None:
     tap_any_text(['New here? Create account', 'Belum punya akun? Daftar'], timeout=180)
     root, _ = wait_for_any_text(['Create account with email', 'Daftar dengan email'], timeout=180)
     log('register form visible')
+    edits = edit_texts(root)
+    if len(edits) < 2:
+        fail(root, f'expected email + password fields, found {len(edits)} EditText', 'register-fields')
+    email_bounds = node_bounds(edits[0])
+    password_bounds = node_bounds(edits[1])
+    send_button = clickable_label_node(root, ['Send verification code', 'Kirim kode verifikasi'])
+    if send_button is None:
+        fail(root, 'send verification code button not found', 'register-button')
+    send_bounds = node_bounds(send_button)
 
     # Bug 1: tapping email must focus the field and open the soft keyboard.
-    email_node, email_bounds = tap_edit(0)
+    tap_bounds(email_bounds, settle=0.8)
     if not wait_keyboard(True, timeout=45):
         fail(dump_xml('email-no-keyboard'), 'keyboard did not appear after tapping email field', 'email-no-keyboard')
     log(f'email field focused, keyboard visible, bounds={email_bounds}')
     type_text(EMAIL)
-    root = dump_xml('email-typed')
-    if EMAIL.lower() not in ' '.join(node_label(n) for n in nodes_of(root)).lower():
-        # RN EditText may expose text in the text attribute; check directly.
-        found = any(EMAIL.lower() in (n.attrib.get('text', '') or '').lower() for n in nodes_of(root))
-        if not found:
-            log('warning: typed email not found in UI dump text; continuing')
 
-    tap_edit(1)
-    if not wait_keyboard(True, timeout=45):
+    # Avoid uiautomator dumps while an input is focused; tap the saved password coords.
+    tap_bounds(password_bounds, settle=0.8)
+    if not wait_keyboard(True, timeout=30):
         fail(dump_xml('password-no-keyboard'), 'keyboard not visible after tapping password field', 'password-no-keyboard')
     type_text(PASSWORD)
     log('email and password typed')
 
-    tap_any_text(['Send verification code', 'Kirim kode verifikasi'], timeout=180)
+    # The form is compact enough that the send button stays above the keyboard.
+    ktop_before_send = keyboard_top()
+    log(f'send button bounds={send_bounds}, keyboard_top={ktop_before_send}')
+    tap_bounds(send_bounds, settle=1.0)
     wait_for_any_text(['Verify your email', 'Verifikasi email'], timeout=180)
     log('registration code step visible')
 
@@ -377,19 +401,31 @@ def main() -> None:
         fail(dump_xml('no-code-email'), 'registration email was not captured', 'no-code-email')
     log('captured registration code from delivered email')
 
-    if not wait_keyboard(True, timeout=30):
-        tap_edit(0)
+    root = dump_xml('code-step')
+    edits = edit_texts(root)
+    if not edits:
+        fail(root, 'verification code field not found', 'code-field')
+    code_bounds = node_bounds(edits[0])
+    verify_button = clickable_label_node(root, ['Verify & create account', 'Verifikasi & daftar'])
+    if verify_button is None:
+        fail(root, 'verify & create account button not found', 'code-button')
+    verify_bounds = node_bounds(verify_button)
+    tap_bounds(code_bounds, settle=0.8)
     if not wait_keyboard(True, timeout=45):
         fail(dump_xml('code-no-keyboard'), 'keyboard did not appear for verification code field', 'code-no-keyboard')
     type_text(code)
     log('verification code typed')
 
-    tap_any_text(['Verify & create account', 'Verifikasi & daftar'], timeout=180)
+    tap_bounds(verify_bounds, settle=1.0)
     root, _ = wait_for_any_text(['Where should we start today', 'Mau mulai dari mana'], timeout=300)
     log('registration verified, new chat screen visible')
 
     # Bug 2: chat composer must stay above keyboard and tab bar should hide while typing.
-    tap_edit(0)
+    edits = edit_texts(root)
+    if not edits:
+        fail(root, 'chat composer not found on new chat screen', 'new-chat-composer')
+    composer_bounds = node_bounds(edits[-1])
+    tap_bounds(composer_bounds, settle=0.8)
     if not wait_keyboard(True, timeout=45):
         fail(dump_xml('chat-no-keyboard'), 'keyboard did not appear after tapping chat composer', 'chat-no-keyboard')
     time.sleep(1.5)
@@ -448,7 +484,8 @@ def main() -> None:
     log('keyboard closed, tab bar restored')
 
     # Send a message with the keyboard open.
-    tap_edit(0)
+    composer_bounds = node_bounds(edit_texts(root)[-1])
+    tap_bounds(composer_bounds, settle=0.8)
     if not wait_keyboard(True, timeout=45):
         fail(dump_xml('chat-no-keyboard-2'), 'keyboard did not appear on second composer tap', 'chat-no-keyboard-2')
     type_text(CHAT_TEXT)
