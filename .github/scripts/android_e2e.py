@@ -18,6 +18,8 @@ PASSWORD = 'Secret123'
 CHAT_TEXT = 'Halo e2e chat'
 _logcat_proc: subprocess.Popen | None = None
 _logcat_file = None
+_events_proc: subprocess.Popen | None = None
+_events_file = None
 
 
 def log(message: str) -> None:
@@ -25,7 +27,7 @@ def log(message: str) -> None:
 
 
 def start_logcat() -> None:
-    global _logcat_proc, _logcat_file
+    global _logcat_proc, _logcat_file, _events_proc, _events_file
     try:
         _logcat_file = (ART / 'full-logcat.txt').open('w')
         new_proc = subprocess.Popen(
@@ -36,12 +38,19 @@ def start_logcat() -> None:
         _logcat_proc = new_proc
     except Exception as exc:
         log(f'could not start logcat: {exc}')
+    try:
+        _events_file = (ART / 'events-log.txt').open('w')
+        events_proc = subprocess.Popen(
+            ['adb', 'logcat', '-b', 'events', '-v', 'time', '-T', '1'],
+            stdout=_events_file,
+            stderr=subprocess.STDOUT,
+        )
+        _events_proc = events_proc
+    except Exception as exc:
+        log(f'could not start events logcat: {exc}')
 
 
-def stop_logcat() -> None:
-    global _logcat_proc, _logcat_file
-    proc = _logcat_proc
-    _logcat_proc = None
+def _stop_proc(proc: subprocess.Popen | None, file_obj) -> None:
     if proc is not None:
         try:
             proc.terminate()
@@ -51,14 +60,22 @@ def stop_logcat() -> None:
                 proc.kill()
             except Exception:
                 pass
-    file_obj = _logcat_file
-    _logcat_file = None
     if file_obj is not None:
         try:
             file_obj.flush()
             file_obj.close()
         except Exception:
             pass
+
+
+def stop_logcat() -> None:
+    global _logcat_proc, _logcat_file, _events_proc, _events_file
+    proc, _logcat_proc = _logcat_proc, None
+    file_obj, _logcat_file = _logcat_file, None
+    _stop_proc(proc, file_obj)
+    eproc, _events_proc = _events_proc, None
+    efile, _events_file = _events_file, None
+    _stop_proc(eproc, efile)
 
 
 def adb(*args: str, timeout: int = 120, check: bool = True) -> str:
@@ -408,6 +425,25 @@ def main() -> None:
 
     root, _ = wait_for_any_text(['Sign in with email', 'Masuk dengan email'], timeout=600)
     log('login screen ready')
+
+    # Diagnostic: verify the single email field on the login screen itself.
+    time.sleep(1.0)
+    if keyboard_visible():
+        adb('shell', 'input', 'keyevent', '4')
+        wait_keyboard(False, timeout=45)
+        time.sleep(1.0)
+    login_root = dump_xml('login-settled')
+    login_edits = edit_texts(login_root)
+    if not login_edits:
+        fail(login_root, 'login email field not found', 'login-email-missing')
+    tap_bounds(node_bounds(login_edits[0]), settle=0.8)
+    login_kb = wait_keyboard(True, timeout=30)
+    log(f'login email tap keyboard_visible={login_kb}')
+    if not login_kb:
+        fail(dump_xml('login-email-no-keyboard'), 'login email tap did not open keyboard', 'login-email-no-keyboard')
+    adb('shell', 'input', 'keyevent', '4')
+    wait_keyboard(False, timeout=45)
+    time.sleep(1.0)
 
     tap_any_text(['New here? Create account', 'Belum punya akun? Daftar'], timeout=180)
     root, _ = wait_for_any_text(['Create account with email', 'Daftar dengan email'], timeout=180)
