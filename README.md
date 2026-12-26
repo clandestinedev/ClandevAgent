@@ -189,7 +189,8 @@ EXPO_PUBLIC_API_URL=https://api.example.com/api/v1 ./gradlew assembleRelease --n
 # Hasil: app/build/outputs/apk/release/app-release.apk
 ```
 
-Catatan signing:
+Catatan build & signing:
+- Build release di repo ini memakai `-PreactNativeArchitectures=arm64-v8a` (satu ABI, APK ~41 MB) dan `--max-workers=1` dengan heap Gradle 1536 MB karena mesin build hanya punya RAM 8 GB. Semua arsitektur bisa dibangun dengan menghapus flag arsitektur tersebut.
 - Template Gradle Expo menandatangani release dengan debug keystore. Untuk distribusi nyata, generate keystore sendiri dan arahkan `signingConfigs.release` di `android/app/build.gradle` (file `*.keystore`/`*.jks` sudah di-ignore).
 - Alternatif cloud: `npx eas-cli build -p android --profile preview` setelah login Expo dan mengatur `EXPO_PUBLIC_API_URL`, client ID Google, serta signing credentials di EAS.
 
@@ -197,7 +198,10 @@ Build rilis yang diunggah ke GitHub:
 
 - Repo: `https://github.com/clandestinedev/ClandevAgent`
 - APK: lihat tab **Releases** repo tersebut (asset `ClandevAgent-1.0.0.apk`).
-- APK tersebut dibangun dengan `EXPO_PUBLIC_API_URL=http://192.168.45.154:8000/api/v1` (backend lokal di LAN yang sama saat build) dan belum berisi Google client ID. Untuk login nyata di perangkat, isi client ID Google (Web/Android + SHA-1) lalu rebuild, dan pastikan backend dapat dijangkau dari perangkat.
+- Spesifikasi hasil build: `id.clandev.agent`, versionName `1.0.0`, versionCode `1`, targetSdk 36, minSdk 24, ABI `arm64-v8a`, ditandatangani APK Signature Scheme v2 (release key lokal di luar repo).
+- SHA-1 sertifikat signing (untuk mendaftarkan Android OAuth client di Google Cloud): `8A:A8:E1:27:06:CC:D5:4D:02:7B:E0:13:52:42:C9:AE:FB:72:0F:E9`.
+- SHA-256 file APK: `2122e8637bd51285fdfc81b484f6ccb8ac35e4cd1c19de034a69f3a3b90b1488`.
+- APK tersebut dibangun dengan `EXPO_PUBLIC_API_URL=http://192.168.45.154:8000/api/v1` (backend lokal di LAN yang sama saat build) dan belum berisi Google client ID. Untuk login nyata di perangkat, isi client ID Google (Web/Android + SHA-1 di atas) lalu rebuild, dan pastikan backend dapat dijangkau dari perangkat.
 
 ---
 
@@ -231,10 +235,18 @@ npx expo export --platform web
 
 Status: `tsc --noEmit` lulus dan `expo export --platform web` sukses.
 
+### Build & verifikasi APK
+
+- `gradle assembleRelease` selesai dengan `BUILD SUCCESSFUL` (648 actionable tasks).
+- `apksigner verify` lulus untuk APK Signature Scheme v2; sertifikat `CN=ClandevAgent` (SHA-1 di atas).
+- `aapt2 dump badging` mengonfirmasi package `id.clandev.agent`, versionName `1.0.0`, targetSdk 36, native-code `arm64-v8a`.
+- Bundle JavaScript di dalam APK berisi `http://192.168.45.154:8000/api/v1` dan manifest memiliki `usesCleartextTraffic=true` untuk pengujian LAN.
+- Login end-to-end dengan model default gratis nyata sudah diuji manual lewat backend + tokenrouter: `GET /ai-configs` membuat `Clandev Free`, lalu `POST /chats/{id}/messages` SSE HTTP 200 mengembalikan jawaban `halo`.
+
 ### Belum diuji / butuh lingkungan tambahan
 
-- **Google Sign-In nyata** (butuh OAuth Client IDs + SHA-1 Android terdaftar).
-- **Instalasi & login pada perangkat Android fisik** (APK sudah berhasil di-build; verifikasi install bergantung perangkat).
+- **Google Sign-In nyata** (butuh OAuth Client IDs + SHA-1 Android terdaftar; APK rilis ini belum berisi client ID).
+- **Instalasi & login pada perangkat Android fisik** (APK sudah berhasil di-build dan ditandatangani; tidak ada perangkat `adb` yang terhubung di lingkungan build sehingga instalasi fisik belum diuji).
 - **Build iOS** (butuh macOS/Xcode + Apple signing).
 - **Provider AI eksternal** dengan API key produksi user; adapter OpenAI-compatible/Anthropic/Gemini diuji lewat fake provider HTTP/SSE. Model default gratis sudah diuji manual terhadap endpoint publik `api.tokenrouter.com` (streaming 200) dan lewat fake provider pada test otomatis.
 - **Web search Tavily**, **S3/MinIO**, **runtime Docker** (butuh layanan/kredensial nyata).
