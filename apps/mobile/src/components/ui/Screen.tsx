@@ -61,13 +61,17 @@ export function ScreenScroll({
 }) {
   const insets = useSafeAreaInsets();
   return (
-    <KeyboardAvoidingView style={styles.root} behavior="padding" keyboardVerticalOffset={0}>
+    <KeyboardAvoidingView
+      style={styles.root}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      keyboardVerticalOffset={0}
+    >
       <ScrollView
         testID={testID}
         style={styles.root}
         contentContainerStyle={[styles.scrollContent, contentContainerStyle]}
         keyboardShouldPersistTaps="handled"
-        keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+        removeClippedSubviews={false}
         showsVerticalScrollIndicator={false}
         refreshControl={refreshControl}
       >
