@@ -112,8 +112,11 @@ jobs:
             adb shell settings put system screen_off_timeout 2147483647
             adb shell settings put global hide_error_dialogs 1
             adb shell settings put global anr_show_background 0
+            adb shell settings put secure autofill_service null || true
+            adb shell settings put secure assisted_autofill_enabled 0 || true
             adb shell wm dismiss-keyguard || true
             adb shell input keyevent 82 || true
+            adb logcat -c || true
             adb install -r apps/mobile/android/app/build/outputs/apk/release/app-release.apk
             adb shell pm clear id.clandev.agent || true
             adb shell am start -n id.clandev.agent/.MainActivity

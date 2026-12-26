@@ -16,10 +16,49 @@ EMAIL_FILE = Path(os.environ.get('E2E_EMAIL_FILE', '/tmp/last_email.json'))
 EMAIL = os.environ.get('E2E_EMAIL', 'e2e.user@example.com')
 PASSWORD = 'Secret123'
 CHAT_TEXT = 'Halo e2e chat'
+_logcat_proc: subprocess.Popen | None = None
+_logcat_file = None
 
 
 def log(message: str) -> None:
     print(f'[e2e] {message}', flush=True)
+
+
+def start_logcat() -> None:
+    global _logcat_proc, _logcat_file
+    try:
+        _logcat_file = (ART / 'full-logcat.txt').open('w')
+        new_proc = subprocess.Popen(
+            ['adb', 'logcat', '-v', 'time', '-T', '1'],
+            stdout=_logcat_file,
+            stderr=subprocess.STDOUT,
+        )
+        _logcat_proc = new_proc
+    except Exception as exc:
+        log(f'could not start logcat: {exc}')
+
+
+def stop_logcat() -> None:
+    global _logcat_proc, _logcat_file
+    proc = _logcat_proc
+    _logcat_proc = None
+    if proc is not None:
+        try:
+            proc.terminate()
+            proc.wait(timeout=5)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+    file_obj = _logcat_file
+    _logcat_file = None
+    if file_obj is not None:
+        try:
+            file_obj.flush()
+            file_obj.close()
+        except Exception:
+            pass
 
 
 def adb(*args: str, timeout: int = 120, check: bool = True) -> str:
@@ -104,16 +143,19 @@ def dump_summary(root: ET.Element, limit: int = 60) -> str:
 
 
 def fail(root: ET.Element | None, message: str, name: str = 'failure') -> None:
-    screenshot(name)
     try:
-        (ART / f'{name}-logcat.txt').write_text(adb('shell', 'logcat', '-d', '-t', '300', check=False))
-        (ART / f'{name}-dumpsys-input.txt').write_text(adb('shell', 'dumpsys', 'input_method', check=False))
-        (ART / f'{name}-dumpsys-window.txt').write_text(adb('shell', 'dumpsys', 'window', 'windows', check=False))
-    except Exception:
-        pass
-    if root is not None:
-        (ART / f'{name}.xml').write_text(ET.tostring(root, encoding='unicode'), encoding='utf-8')
-        print(dump_summary(root, 120), flush=True)
+        screenshot(name)
+        try:
+            (ART / f'{name}-logcat.txt').write_text(adb('shell', 'logcat', '-d', '-t', '300', check=False))
+            (ART / f'{name}-dumpsys-input.txt').write_text(adb('shell', 'dumpsys', 'input_method', check=False))
+            (ART / f'{name}-dumpsys-window.txt').write_text(adb('shell', 'dumpsys', 'window', 'windows', check=False))
+        except Exception:
+            pass
+        if root is not None:
+            (ART / f'{name}.xml').write_text(ET.tostring(root, encoding='unicode'), encoding='utf-8')
+            print(dump_summary(root, 120), flush=True)
+    finally:
+        stop_logcat()
     print(f'[e2e] FAIL: {message}', flush=True)
     raise SystemExit(1)
 
@@ -342,10 +384,19 @@ def tap_edit(index: int = 0) -> tuple[ET.Element, tuple[int, int, int, int]]:
 
 
 def main() -> None:
+    start_logcat()
     # Make sure the soft keyboard shows even when the emulator exposes a hardware keyboard.
     adb('shell', 'settings', 'put', 'secure', 'show_ime_with_hard_keyboard', '1')
     adb('shell', 'settings', 'put', 'global', 'anr_show_background', '0', check=False)
     adb('shell', 'settings', 'put', 'global', 'hide_error_dialogs', '1', check=False)
+    try:
+        (ART / 'autofill-state.txt').write_text(
+            adb('shell', 'settings', 'get', 'secure', 'autofill_service', check=False)
+            + '\n'
+            + adb('shell', 'dumpsys', 'autofill', check=False)
+        )
+    except Exception as exc:
+        log(f'autofill dump skipped: {exc}')
 
     root, _ = wait_for_any_text(['Sign in with email', 'Masuk dengan email'], timeout=600)
     log('login screen ready')
@@ -505,6 +556,7 @@ def main() -> None:
         # Message may be scrolled above the assistant reply; verify via another dump.
         log('user message not currently on screen (scrolled); assistant reply is visible')
     log('chat message sent and assistant streamed a reply')
+    stop_logcat()
     print('ANDROID_E2E_PASS', flush=True)
 
 
