@@ -16,6 +16,8 @@ TINY_PNG_B64 = (
 )
 LAST_REQUEST: dict = {}
 REQUESTS: list[dict] = []
+LAST_EMAIL: dict = {}
+EMAIL_REQUESTS: list[dict] = []
 
 
 def _dropdoc_response(messages: list[dict]) -> str:
@@ -340,6 +342,21 @@ class Handler(BaseHTTPRequestHandler):
         LAST_REQUEST.update({"path": self.path, "body": body, "headers": dict(self.headers)})
         REQUESTS.append({"path": self.path, "body": body})
 
+        # ---------------- Resend email delivery ----------------
+        if self.path == "/resend/emails":
+            LAST_EMAIL.clear()
+            LAST_EMAIL.update({"headers": dict(self.headers), "body": body})
+            EMAIL_REQUESTS.append({"headers": dict(self.headers), "body": body})
+            if self.headers.get("Authorization") != "Bearer re_test_key_0123456789abcdef":
+                self._json(401, {"statusCode": 401, "message": "Invalid API key"})
+                return
+            recipients = body.get("to") or []
+            if recipients and str(recipients[0]).startswith("fail."):
+                self._json(422, {"statusCode": 422, "name": "validation_error", "message": "Simulated delivery failure"})
+                return
+            self._json(200, {"id": "email_mock_123"})
+            return
+
         # ---------------- OpenAI-compatible ----------------
         if self.path == "/v1/chat/completions":
             if self.headers.get("Authorization") != "Bearer test-key":
@@ -473,6 +490,10 @@ class FakeProvider:
     @property
     def gemini_base(self) -> str:
         return f"http://127.0.0.1:{self.port}/v1beta"
+
+    @property
+    def resend_url(self) -> str:
+        return f"http://127.0.0.1:{self.port}/resend/emails"
 
     def close(self) -> None:
         self.server.shutdown()

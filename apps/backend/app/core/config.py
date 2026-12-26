@@ -27,7 +27,15 @@ class Settings(BaseSettings):
     # Fernet key (urlsafe base64, 32 bytes). If empty in non-production, a key is derived from jwt_secret.
     encryption_key: str = ""
 
-    google_client_ids: str = ""
+    # Login with Gmail: one-time codes are delivered through Resend.
+    resend_api_key: str = ""
+    resend_api_url: str = "https://api.resend.com/emails"
+    email_from: str = "noreply@clandev.id"
+    email_from_name: str = "ClandevAgent"
+    email_allowed_domains: str = "gmail.com,googlemail.com"
+    email_code_ttl_minutes: int = 10
+    email_code_resend_seconds: int = 60
+    email_code_max_attempts: int = 5
 
     # Built-in free model: provisioned server-side for every signed-in user.
     # The API key stays on the server (never returned by the API, never committed).
@@ -77,8 +85,12 @@ class Settings(BaseSettings):
     file_access_token_minutes: int = 60
 
     @property
-    def google_client_id_list(self) -> list[str]:
-        return [item.strip() for item in self.google_client_ids.split(",") if item.strip()]
+    def email_allowed_domain_list(self) -> list[str]:
+        return [item.strip().lower() for item in self.email_allowed_domains.split(",") if item.strip()]
+
+    @property
+    def resend_configured(self) -> bool:
+        return bool(self.resend_api_key.strip() and "@" in self.email_from.strip())
 
     @property
     def default_ai_capability_list(self) -> list[str]:
@@ -115,8 +127,8 @@ class Settings(BaseSettings):
             problems.append("JWT_SECRET must be a strong random value in production")
         if not self.encryption_key:
             problems.append("APP_ENCRYPTION_KEY must be set in production")
-        if not self.google_client_id_list:
-            problems.append("GOOGLE_CLIENT_IDS must be set in production (Google Sign-In is the only login method)")
+        if not self.resend_configured:
+            problems.append("RESEND_API_KEY and EMAIL_FROM must be set in production (Gmail OTP login uses Resend)")
         if self.allow_private_ai_endpoints:
             problems.append("ALLOW_PRIVATE_AI_ENDPOINTS must be false in production")
         if self.default_ai_enabled and not self.default_ai_configured:

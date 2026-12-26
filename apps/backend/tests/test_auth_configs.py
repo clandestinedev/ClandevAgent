@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import re
 import subprocess
 
 import httpx
 
-from tests.conftest import create_openai_config, login_user
+from tests.conftest import _query_test_db, create_openai_config, login_user
 
 
 async def test_health_and_auth_required(client: httpx.AsyncClient):
@@ -232,11 +233,120 @@ async def test_ai_config_rejects_basic_bad_input(client: httpx.AsyncClient, fake
     assert "test-key" not in bad_url.text + no_caps.text
 
 
-async def test_dev_login_endpoint_removed(client: httpx.AsyncClient):
+async def test_google_and_dev_login_endpoints_removed(client: httpx.AsyncClient):
     response = await client.post("/auth/dev", json={"email": "user@clandev.id", "name": "Test User"})
     assert response.status_code in (404, 405)
-    for path in ("/auth/dev", "/auth/developer"):
+    for path in ("/auth/dev", "/auth/developer", "/auth/google"):
         assert (await client.post(path, json={})).status_code in (404, 405)
+
+
+async def test_gmail_otp_login_flow_and_builtin_free_model(client: httpx.AsyncClient, fake_provider):
+    from tests.fake_provider import LAST_EMAIL
+
+    requested = await client.post("/auth/email/request", json={"email": "  New.User@Gmail.com "})
+    assert requested.status_code == 200, requested.text
+    body = requested.json()
+    assert body == {"ok": True, "expires_in": 600, "resend_after": 60}
+
+    sent = LAST_EMAIL["body"]
+    assert sent["from"] == "ClandevAgent <noreply@clandev.id>"
+    assert sent["to"] == ["new.user@gmail.com"]
+    assert "ClandevAgent" in sent["subject"]
+    match = re.search(r"untuk masuk: (\d{6})", sent["text"])
+    assert match is not None
+    code = match.group(1)
+    assert code not in requested.text
+
+    stored = _query_test_db("select code_hash from email_login_codes where email = 'new.user@gmail.com'").strip()
+    assert stored != code and code not in stored and len(stored) == 64
+
+    limited = await client.post("/auth/email/request", json={"email": "new.user@gmail.com"})
+    assert limited.status_code == 429
+    assert limited.json()["code"] == "code_rate_limited"
+    assert int(limited.headers["retry-after"]) >= 1
+
+    wrong_code = "000000" if code != "000000" else "111111"
+    wrong = await client.post("/auth/email/verify", json={"email": "new.user@gmail.com", "code": wrong_code})
+    assert wrong.status_code == 400 and wrong.json()["code"] == "code_invalid"
+
+    verified = await client.post(
+        "/auth/email/verify",
+        headers={"User-Agent": "pytest-gmail-login"},
+        json={"email": "new.user@gmail.com", "code": code},
+    )
+    assert verified.status_code == 200, verified.text
+    auth = verified.json()
+    assert auth["user"]["email"] == "new.user@gmail.com"
+    assert auth["user"]["name"] == "New User"
+
+    headers = {"Authorization": f"Bearer {auth['access_token']}"}
+    me = await client.get("/auth/me", headers=headers)
+    assert me.status_code == 200 and me.json()["email"] == "new.user@gmail.com"
+    configs = (await client.get("/ai-configs", headers=headers)).json()
+    assert len(configs) == 1
+    assert configs[0]["is_system"] is True and configs[0]["name"] == "Clandev Free"
+
+    reuse = await client.post("/auth/email/verify", json={"email": "new.user@gmail.com", "code": code})
+    assert reuse.status_code == 400 and reuse.json()["code"] == "code_invalid"
+
+    # After the cooldown, a new code works and reuses the same account.
+    _query_test_db(
+        "update email_login_codes set created_at = now() - interval '2 minutes' "
+        "where email = 'new.user@gmail.com'"
+    )
+    again = await client.post("/auth/email/request", json={"email": "new.user@gmail.com"})
+    assert again.status_code == 200, again.text
+    code2 = re.search(r"untuk masuk: (\d{6})", LAST_EMAIL["body"]["text"]).group(1)
+    verified2 = await client.post("/auth/email/verify", json={"email": "new.user@gmail.com", "code": code2})
+    assert verified2.status_code == 200, verified2.text
+    assert verified2.json()["user"]["id"] == auth["user"]["id"]
+    users_count = _query_test_db("select count(*) from users where email = 'new.user@gmail.com'").strip()
+    assert users_count == "1"
+
+
+async def test_gmail_otp_attempt_limit_and_expiry(client: httpx.AsyncClient, fake_provider):
+    from tests.fake_provider import LAST_EMAIL
+
+    await client.post("/auth/email/request", json={"email": "max.attempts@gmail.com"})
+    code = re.search(r"untuk masuk: (\d{6})", LAST_EMAIL["body"]["text"]).group(1)
+    wrong_code = "000000" if code != "000000" else "111111"
+    for _ in range(4):
+        response = await client.post(
+            "/auth/email/verify", json={"email": "max.attempts@gmail.com", "code": wrong_code}
+        )
+        assert response.status_code == 400 and response.json()["code"] == "code_invalid"
+    exhausted = await client.post(
+        "/auth/email/verify", json={"email": "max.attempts@gmail.com", "code": wrong_code}
+    )
+    assert exhausted.status_code == 429 and exhausted.json()["code"] == "code_too_many_attempts"
+    after_lock = await client.post(
+        "/auth/email/verify", json={"email": "max.attempts@gmail.com", "code": code}
+    )
+    assert after_lock.status_code == 400 and after_lock.json()["code"] == "code_invalid"
+
+    await client.post("/auth/email/request", json={"email": "expired.code@gmail.com"})
+    expired_code = re.search(r"untuk masuk: (\d{6})", LAST_EMAIL["body"]["text"]).group(1)
+    _query_test_db(
+        "update email_login_codes set expires_at = now() - interval '1 minute' "
+        "where email = 'expired.code@gmail.com'"
+    )
+    expired = await client.post(
+        "/auth/email/verify", json={"email": "expired.code@gmail.com", "code": expired_code}
+    )
+    assert expired.status_code == 400 and expired.json()["code"] == "code_expired"
+
+
+async def test_gmail_otp_input_validation_and_delivery_failure(client: httpx.AsyncClient, fake_provider):
+    bad = await client.post("/auth/email/request", json={"email": "not-an-email"})
+    assert bad.status_code == 400 and bad.json()["code"] == "invalid_email"
+
+    wrong_domain = await client.post("/auth/email/request", json={"email": "user@clandev.id"})
+    assert wrong_domain.status_code == 400 and wrong_domain.json()["code"] == "email_domain_not_allowed"
+
+    failed = await client.post("/auth/email/request", json={"email": "fail.delivery@gmail.com"})
+    assert failed.status_code == 502 and failed.json()["code"] == "email_delivery_failed"
+    rows = _query_test_db("select count(*) from email_login_codes where email = 'fail.delivery@gmail.com'").strip()
+    assert rows == "0"
 
 
 async def test_builtin_free_model_for_every_user_is_encrypted_locked_and_usable(

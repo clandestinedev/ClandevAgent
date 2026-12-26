@@ -1,106 +1,85 @@
 import { Ionicons } from '@expo/vector-icons';
-import * as Google from 'expo-auth-session/providers/google';
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, StyleSheet, View } from 'react-native';
-import Svg, { Path } from 'react-native-svg';
+import { Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText } from '@/components/ui/AppText';
 import { Button } from '@/components/ui/Button';
+import { Input } from '@/components/ui/Input';
 import { ClandevLogo, ClandevMark } from '@/components/ui/Logo';
 import { ScreenScroll } from '@/components/ui/Screen';
 import { useI18n } from '@/i18n';
+import { authApi } from '@/lib/api';
 import { describeError } from '@/lib/errors';
 import { useAuth } from '@/store/auth';
 import { colors, fonts, radii, shadows } from '@/theme';
 
-const WEB_CLIENT_ID = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID || process.env.EXPO_PUBLIC_GOOGLE_CLIENT_ID || '';
-const IOS_CLIENT_ID = process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID || '';
-const ANDROID_CLIENT_ID = process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID || '';
-
-function platformClientId(): string {
-  if (Platform.OS === 'ios') return IOS_CLIENT_ID || WEB_CLIENT_ID;
-  if (Platform.OS === 'android') return ANDROID_CLIENT_ID || WEB_CLIENT_ID;
-  return WEB_CLIENT_ID || IOS_CLIENT_ID || ANDROID_CLIENT_ID;
-}
-
-function GoogleG({ size = 20 }: { size?: number }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24">
-      <Path
-        fill="#4285F4"
-        d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"
-      />
-      <Path
-        fill="#34A853"
-        d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"
-      />
-      <Path
-        fill="#FBBC05"
-        d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"
-      />
-      <Path
-        fill="#EA4335"
-        d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
-      />
-    </Svg>
-  );
-}
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export default function LoginScreen() {
   const { t } = useI18n();
-  const { signInWithGoogle } = useAuth();
-  const [googleBusy, setGoogleBusy] = useState(false);
+  const { signInWithEmailCode } = useAuth();
+  const [step, setStep] = useState<'email' | 'code'>('email');
+  const [email, setEmail] = useState('');
+  const [code, setCode] = useState('');
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const configuredClient = platformClientId();
-  const googleConfigured = !!configuredClient;
-
-  const [, response, promptAsync] = Google.useIdTokenAuthRequest({
-    clientId: configuredClient || 'not-configured.apps.googleusercontent.com',
-    webClientId: WEB_CLIENT_ID || undefined,
-    iosClientId: IOS_CLIENT_ID || undefined,
-    androidClientId: ANDROID_CLIENT_ID || undefined,
-    scopes: ['openid', 'email', 'profile'],
-  });
+  const [cooldown, setCooldown] = useState(0);
+  const [expiresIn, setExpiresIn] = useState(600);
 
   useEffect(() => {
-    if (!response) return;
-    if (response.type === 'success') {
-      const idToken =
-        (response.params as Record<string, string | undefined>)?.id_token ||
-        (response as unknown as { authentication?: { idToken?: string } }).authentication?.idToken;
-      if (!idToken) {
-        setGoogleBusy(false);
-        setError(t('login.authFailed'));
-        return;
-      }
-      setGoogleBusy(true);
-      setError(null);
-      signInWithGoogle(idToken)
-        .catch((err) => setError(describeError(err, t, 'login.authFailed')))
-        .finally(() => setGoogleBusy(false));
-    } else if (response.type === 'error') {
-      setGoogleBusy(false);
-      setError(t('login.authFailed'));
-    } else {
-      setGoogleBusy(false);
-    }
-  }, [response, signInWithGoogle, t]);
+    if (cooldown <= 0) return;
+    const timer = setTimeout(() => setCooldown((seconds) => Math.max(0, seconds - 1)), 1000);
+    return () => clearTimeout(timer);
+  }, [cooldown]);
 
-  const handleGoogle = async () => {
-    setError(null);
-    if (!googleConfigured) {
-      setError(t('login.configMissing'));
+  const handleRequestCode = async (resend = false) => {
+    if (busy || (resend && cooldown > 0)) return;
+    const cleanEmail = email.trim().toLowerCase();
+    if (!EMAIL_PATTERN.test(cleanEmail)) {
+      setError(t('login.invalidEmail'));
       return;
     }
-    setGoogleBusy(true);
+    setBusy(true);
+    setError(null);
     try {
-      const result = await promptAsync();
-      if (result.type !== 'success') setGoogleBusy(false);
+      const result = await authApi.requestEmailCode(cleanEmail);
+      setEmail(cleanEmail);
+      setStep('code');
+      setCode('');
+      setExpiresIn(result.expires_in || 600);
+      setCooldown(result.resend_after ?? 60);
     } catch (err) {
-      setGoogleBusy(false);
       setError(describeError(err, t, 'login.authFailed'));
+    } finally {
+      setBusy(false);
     }
   };
+
+  const handleVerify = async () => {
+    if (busy) return;
+    const cleanCode = code.trim();
+    if (cleanCode.length !== 6) {
+      setError(t('login.invalidCode'));
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await signInWithEmailCode(email.trim().toLowerCase(), cleanCode);
+    } catch (err) {
+      setError(describeError(err, t, 'login.authFailed'));
+      setBusy(false);
+    }
+  };
+
+  const handleChangeEmail = () => {
+    setStep('email');
+    setCode('');
+    setError(null);
+    setCooldown(0);
+  };
+
+  const expiryMinutes = Math.max(1, Math.round(expiresIn / 60));
 
   return (
     <ScreenScroll topInset bottomInset contentContainerStyle={styles.scroll} testID="login-screen">
@@ -128,7 +107,6 @@ export default function LoginScreen() {
         <AppText variant="small" color={colors.textSecondary} align="center" style={{ marginTop: 7, maxWidth: 300, fontSize: 13 }}>
           {t('login.subtitle')}
         </AppText>
-
       </View>
 
       <View style={styles.actions}>
@@ -140,37 +118,137 @@ export default function LoginScreen() {
             </AppText>
           </View>
         ) : null}
-        {!googleConfigured ? (
-          <View style={styles.warnBox}>
-            <Ionicons name="information-circle-outline" size={17} color={colors.warning} />
-            <AppText variant="small" color={colors.warning} style={{ flex: 1 }}>
-              {t('login.configMissing')}
-            </AppText>
-          </View>
-        ) : null}
 
-        <Pressable
-          testID="google-login-button"
-          accessibilityRole="button"
-          accessibilityLabel={t('login.googleCta')}
-          disabled={googleBusy}
-          onPress={() => void handleGoogle()}
-          style={({ pressed }) => [
-            styles.googleBtn,
-            { opacity: googleBusy ? 0.7 : pressed ? 0.9 : 1 },
-          ]}
-        >
-          {googleBusy ? (
-            <ActivityIndicator size="small" color={colors.bg} />
+        <View style={styles.formCard}>
+          {step === 'email' ? (
+            <>
+              <View style={styles.formHeader}>
+                <View style={styles.stepIcon}>
+                  <Ionicons name="mail-outline" size={18} color={colors.primaryGlow} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <AppText variant="h3">{t('login.emailTitle')}</AppText>
+                  <AppText variant="small" color={colors.textSecondary} style={{ marginTop: 2 }}>
+                    {t('login.emailDesc')}
+                  </AppText>
+                </View>
+              </View>
+
+              <Input
+                testID="login-email-input"
+                label={t('login.emailLabel')}
+                leftIcon="mail-outline"
+                placeholder={t('login.emailPlaceholder')}
+                value={email}
+                onChangeText={(value) => {
+                  setEmail(value);
+                  if (error) setError(null);
+                }}
+                autoCapitalize="none"
+                autoCorrect={false}
+                autoComplete="email"
+                textContentType="emailAddress"
+                keyboardType="email-address"
+                returnKeyType="send"
+                onSubmitEditing={() => void handleRequestCode()}
+                editable={!busy}
+              />
+
+              <Button
+                testID="login-request-code-button"
+                label={busy ? t('login.sendingCode') : t('login.gmailCta')}
+                icon="arrow-forward"
+                fullWidth
+                size="lg"
+                loading={busy}
+                onPress={() => void handleRequestCode()}
+              />
+
+              <AppText variant="small" color={colors.textSecondary} align="center" style={styles.formNote}>
+                {t('login.gmailOnlyNote')}
+              </AppText>
+            </>
           ) : (
-            <View style={styles.googleIcon}>
-              <GoogleG size={20} />
-            </View>
+            <>
+              <View style={styles.formHeader}>
+                <View style={styles.stepIcon}>
+                  <Ionicons name="keypad-outline" size={18} color={colors.primaryGlow} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <AppText variant="h3">{t('login.codeTitle')}</AppText>
+                  <AppText variant="small" color={colors.textSecondary} style={{ marginTop: 2 }}>
+                    {t('login.codeSent', { email })}
+                  </AppText>
+                </View>
+              </View>
+
+              <Input
+                testID="login-code-input"
+                label={t('login.codeLabel')}
+                placeholder={t('login.codePlaceholder')}
+                value={code}
+                onChangeText={(value) => {
+                  setCode(value.replace(/\D/g, '').slice(0, 6));
+                  if (error) setError(null);
+                }}
+                keyboardType="number-pad"
+                inputMode="numeric"
+                maxLength={6}
+                autoComplete="one-time-code"
+                textContentType="oneTimeCode"
+                returnKeyType="done"
+                onSubmitEditing={() => void handleVerify()}
+                editable={!busy}
+                autoFocus
+                inputStyle={styles.codeInput}
+              />
+
+              <Button
+                testID="login-verify-button"
+                label={busy ? t('login.verifying') : t('login.verifyCta')}
+                icon="log-in-outline"
+                fullWidth
+                size="lg"
+                loading={busy}
+                onPress={() => void handleVerify()}
+              />
+
+              <View style={styles.codeActions}>
+                <Pressable
+                  testID="login-resend-button"
+                  accessibilityRole="button"
+                  accessibilityState={{ disabled: busy || cooldown > 0 }}
+                  disabled={busy || cooldown > 0}
+                  onPress={() => void handleRequestCode(true)}
+                  hitSlop={6}
+                >
+                  <AppText
+                    variant="smallMedium"
+                    color={cooldown > 0 ? colors.textSecondary : colors.primaryGlow}
+                    style={{ opacity: cooldown > 0 ? 0.75 : 1 }}
+                  >
+                    {cooldown > 0 ? t('login.resendIn', { seconds: cooldown }) : t('login.resendCta')}
+                  </AppText>
+                </Pressable>
+                <Pressable
+                  testID="login-change-email-button"
+                  accessibilityRole="button"
+                  disabled={busy}
+                  onPress={handleChangeEmail}
+                  hitSlop={6}
+                >
+                  <AppText variant="smallMedium" color={colors.textSecondary}>
+                    {t('login.changeEmail')}
+                  </AppText>
+                </Pressable>
+              </View>
+
+              <AppText variant="small" color={colors.textSecondary} align="center" style={styles.formNote}>
+                {t('login.codeExpiryNote', { minutes: expiryMinutes })}
+              </AppText>
+            </>
           )}
-          <AppText style={styles.googleLabel}>
-            {googleBusy ? t('login.googleConnecting') : t('login.googleCta')}
-          </AppText>
-        </Pressable>
+        </View>
 
         <View style={styles.securityRow}>
           <Ionicons name="shield-checkmark-outline" size={15} color={colors.textSecondary} />
@@ -217,7 +295,7 @@ const styles = StyleSheet.create({
   },
   hero: {
     alignItems: 'center',
-    paddingTop: 12,
+    paddingTop: 10,
     paddingBottom: 12,
   },
   heroTile: {
@@ -240,7 +318,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.primaryGlow,
   },
   actions: {
-    gap: 8,
+    gap: 10,
     paddingTop: 4,
   },
   errorBox: {
@@ -253,45 +331,52 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(248,113,113,0.3)',
   },
-  warnBox: {
+  formCard: {
+    gap: 12,
+    padding: 14,
+    borderRadius: radii.xl,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  formHeader: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    gap: 8,
-    padding: 11,
-    borderRadius: radii.sm,
-    backgroundColor: colors.warningSoft,
-    borderWidth: 1,
-    borderColor: 'rgba(251,191,107,0.3)',
+    gap: 10,
   },
-  googleBtn: {
-    height: 48,
-    borderRadius: radii.md,
-    backgroundColor: colors.text,
+  stepIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: radii.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.primarySoft,
+    borderWidth: 1,
+    borderColor: colors.primaryBorder,
+  },
+  codeInput: {
+    fontFamily: fonts.monoBold,
+    fontSize: 24,
+    lineHeight: 30,
+    letterSpacing: 8,
+    textAlign: 'center',
+  },
+  codeActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 11,
-    paddingHorizontal: 14,
+    justifyContent: 'space-between',
+    paddingHorizontal: 2,
   },
-  googleIcon: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    backgroundColor: colors.white,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  googleLabel: {
-    color: '#111116',
-    fontFamily: fonts.semibold,
-    fontSize: 14.5,
-    lineHeight: 19,
+  formNote: {
+    fontSize: 11.5,
+    lineHeight: 16,
+    opacity: 0.9,
   },
   securityRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: 8,
-    marginTop: 4,
+    marginTop: 2,
     paddingHorizontal: 6,
   },
 });

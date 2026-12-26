@@ -12,7 +12,7 @@ from app.core import urls as url_module
 from app.core.errors import AppError, ProviderError
 from app.core.logging import SecretRedactionFilter
 from app.core.security import decrypt_secret, encrypt_secret, hash_token
-from app.services import code_service, google_auth
+from app.services import code_service, email_otp
 from app.services.ai.http import redact
 from app.services.documents.extract import extract_text, validate_extension
 from app.services.documents.template_engine import (
@@ -61,41 +61,31 @@ async def test_validate_ai_base_url_local_dev_override(monkeypatch):
     assert await url_module.validate_ai_base_url("http://localhost:11434/v1") == "http://localhost:11434/v1"
 
 
-def test_google_claims_validation():
-    base = {
-        "aud": "web-client.apps.googleusercontent.com",
-        "email": "User@Example.com",
-        "email_verified": True,
-        "sub": "1234567890",
-        "name": "User",
-        "picture": "https://lh3.googleusercontent.com/a/photo",
-        "locale": "en-GB",
-    }
-    allowed = ["web-client.apps.googleusercontent.com", "ios-client.apps.googleusercontent.com"]
-    identity = google_auth.validate_google_claims(base, allowed)
-    assert identity.email == "user@example.com"
-    assert identity.sub == "1234567890" and identity.name == "User"
-    assert identity.locale == "en" and identity.avatar_url.startswith("https://")
+def test_email_otp_helpers():
+    assert email_otp.normalize_email("  User@Gmail.COM ") == "user@gmail.com"
+    for value in ("user@gmail.com", "a.b+tag@googlemail.com"):
+        assert email_otp.is_valid_email(value)
+    for value in ("", "user", "@gmail.com", "user@", "user@localhost", "user@@gmail.com", "user@gmail..com"):
+        assert not email_otp.is_valid_email(value)
+    assert email_otp.is_email_allowed("user@gmail.com", ["gmail.com", "googlemail.com"])
+    assert not email_otp.is_email_allowed("user@clandev.id", ["gmail.com"])
+    assert email_otp.is_email_allowed("user@clandev.id", [])
 
-    # String "true" is accepted for email_verified; other locales default to Indonesian.
-    ok = google_auth.validate_google_claims({**base, "email_verified": "true", "locale": "id-ID"}, allowed)
-    assert ok.locale == "id"
+    generated = [email_otp.generate_login_code() for _ in range(20)]
+    assert all(len(code) == 6 and code.isdigit() for code in generated)
+    hashed = email_otp.hash_login_code("User@Gmail.com", "123456")
+    assert hashed == email_otp.hash_login_code("user@gmail.com", "123456")
+    assert len(hashed) == 64 and "123456" not in hashed
+    assert email_otp.verify_login_code_hash("user@gmail.com", "123456", hashed)
+    assert not email_otp.verify_login_code_hash("user@gmail.com", "654321", hashed)
 
-    with pytest.raises(AppError) as e:
-        google_auth.validate_google_claims({**base, "aud": "evil-client"}, allowed)
-    assert e.value.code == "google_auth_failed"
-    with pytest.raises(AppError) as e:
-        google_auth.validate_google_claims({**base, "email_verified": False}, allowed)
-    assert e.value.code == "google_auth_failed"
-    with pytest.raises(AppError) as e:
-        google_auth.validate_google_claims({**base, "sub": ""}, allowed)
-    assert e.value.code == "google_auth_failed"
-    with pytest.raises(AppError) as e:
-        google_auth.validate_google_claims(base, [])
-    assert e.value.code == "google_not_configured"
+    rendered = email_otp.build_login_email_html("123456", 10)
+    assert "123456" in rendered and "10 menit" in rendered
+    text = email_otp.build_login_email_text("123456", 10)
+    assert "123456" in text and "10 menit" in text
 
 
-def test_production_safety_requires_google_ids_and_default_ai_credentials():
+def test_production_safety_requires_resend_and_default_ai_credentials():
     from app.core.config import Settings
 
     base = dict(
@@ -109,11 +99,19 @@ def test_production_safety_requires_google_ids_and_default_ai_credentials():
         default_ai_base_url="https://api.tokenrouter.com/v1",
         default_ai_model_id="deepseek/deepseek-v4.1-flash-1214-free",
     )
-    with pytest.raises(RuntimeError, match="GOOGLE_CLIENT_IDS"):
-        Settings(**base, google_client_ids="").validate_runtime_safety()
+    with pytest.raises(RuntimeError, match="RESEND_API_KEY"):
+        Settings(**base, resend_api_key="", email_from="noreply@clandev.id").validate_runtime_safety()
     with pytest.raises(RuntimeError, match="DEFAULT_AI_API_KEY"):
-        Settings(**{**base, "default_ai_api_key": ""}, google_client_ids="web.apps.googleusercontent.com").validate_runtime_safety()
-    Settings(**base, google_client_ids="web.apps.googleusercontent.com").validate_runtime_safety()
+        Settings(
+            **{**base, "default_ai_api_key": ""},
+            resend_api_key="re_test_key_0123456789abcdef",
+            email_from="noreply@clandev.id",
+        ).validate_runtime_safety()
+    Settings(
+        **base,
+        resend_api_key="re_test_key_0123456789abcdef",
+        email_from="noreply@clandev.id",
+    ).validate_runtime_safety()
 
 
 def test_secret_encryption_roundtrip_and_redaction():
@@ -136,6 +134,11 @@ def test_secret_encryption_roundtrip_and_redaction():
     SecretRedactionFilter().filter(record)
     assert "topsecretvalue123" not in record.getMessage()
     assert "[REDACTED]" in record.getMessage()
+
+    resend_key = "re_" + "a" * 32
+    record2 = logging.LogRecord("x", logging.INFO, __file__, 1, f"failed send with {resend_key}", (), None)
+    SecretRedactionFilter().filter(record2)
+    assert resend_key not in record2.getMessage()
 
 
 def test_template_structure_writable_blocks_and_docx_fill_highlight():

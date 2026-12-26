@@ -8,6 +8,7 @@ _SECRET_PATTERNS = [
     re.compile(r"\bsk-[A-Za-z0-9_\-]{8,}"),
     re.compile(r"\bsk-ant-[A-Za-z0-9_\-]{8,}"),
     re.compile(r"\bAIza[0-9A-Za-z_\-]{16,}"),
+    re.compile(r"\bre_[A-Za-z0-9_]{20,}\b"),
     re.compile(r"(?i)(x-goog-api-key|x-api-key|authorization)(['\"]?\s*[:=]\s*['\"]?)[^\s,'\"]+"),
     re.compile(r"(?i)(api[_-]?key=)[^&\s]+"),
 ]

@@ -16,6 +16,7 @@ import type {
   DocumentTemplate,
   DropDocJob,
   DropDocResult,
+  EmailCodeRequestResponse,
   Memory,
   Message,
   ProjectFile,
@@ -310,8 +311,18 @@ export async function streamGet(
 // ---------------------------------------------------------------------------
 
 export const authApi = {
-  google: (idToken: string) =>
-    request<AuthResponse>('/auth/google', { method: 'POST', body: { id_token: idToken }, auth: false }),
+  requestEmailCode: (email: string) =>
+    request<EmailCodeRequestResponse>('/auth/email/request', {
+      method: 'POST',
+      body: { email },
+      auth: false,
+    }),
+  verifyEmailCode: (email: string, code: string) =>
+    request<AuthResponse>('/auth/email/verify', {
+      method: 'POST',
+      body: { email, code },
+      auth: false,
+    }),
   me: () => request<User>('/auth/me'),
   logout: (refreshToken?: string | null) =>
     request<void>('/auth/logout', { method: 'POST', body: { refresh_token: refreshToken ?? null } }),

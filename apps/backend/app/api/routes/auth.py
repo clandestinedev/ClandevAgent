@@ -1,13 +1,11 @@
 from __future__ import annotations
 
-import asyncio
 import logging
+import math
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Request, Response, status
-from google.auth.transport.requests import Request as GoogleRequest
-from google.oauth2 import id_token as google_id_token
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import AuthContext, get_auth
@@ -20,19 +18,42 @@ from app.core.security import (
     hash_token,
     new_refresh_token,
 )
-from app.db.models import AuthSession, User
+from app.db.models import AuthSession, EmailLoginCode, User
 from app.db.session import get_db
-from app.schemas import AuthOut, GoogleAuthIn, LogoutIn, RefreshIn, UserOut
+from app.schemas import (
+    AuthOut,
+    EmailCodeRequestIn,
+    EmailCodeRequestOut,
+    EmailCodeVerifyIn,
+    LogoutIn,
+    RefreshIn,
+    UserOut,
+)
 from app.services.ai.defaults import ensure_default_ai_config
-from app.services.google_auth import validate_google_claims
+from app.services.email_otp import (
+    generate_login_code,
+    hash_login_code,
+    is_email_allowed,
+    is_valid_email,
+    normalize_email,
+    send_login_code,
+    verify_login_code_hash,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
-def verify_google_id_token(token: str) -> dict:
-    """Verify Google ID token signature, issuer, and expiry. Audience is checked by the caller."""
-    return google_id_token.verify_oauth2_token(token, GoogleRequest(), audience=None)
+def _as_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def _default_display_name(email: str) -> str:
+    local = email.split("@", 1)[0]
+    friendly = " ".join(part for part in local.replace(".", " ").replace("_", " ").replace("-", " ").split() if part)
+    return (friendly.title() if friendly else "Clandev User")[:200]
 
 
 async def _create_session(db: AsyncSession, user: User, user_agent: str | None) -> AuthOut:
@@ -56,44 +77,121 @@ async def _create_session(db: AsyncSession, user: User, user_agent: str | None) 
     )
 
 
-@router.post("/google", response_model=AuthOut)
-async def google_login(
-    body: GoogleAuthIn,
+@router.post("/email/request", response_model=EmailCodeRequestOut)
+async def request_email_code(
+    body: EmailCodeRequestIn,
+    db: AsyncSession = Depends(get_db),
+) -> EmailCodeRequestOut:
+    settings = get_settings()
+    if not settings.resend_configured:
+        raise AppError(503, "email_not_configured", "Login email belum dikonfigurasi di server.")
+    email = normalize_email(body.email)
+    if not is_valid_email(email):
+        raise AppError(400, "invalid_email", "Masukkan alamat Gmail yang valid.")
+    if not is_email_allowed(email, settings.email_allowed_domain_list):
+        raise AppError(400, "email_domain_not_allowed", "Gunakan alamat Gmail (@gmail.com atau @googlemail.com).")
+
+    now = datetime.now(timezone.utc)
+    latest = (
+        await db.execute(
+            select(EmailLoginCode)
+            .where(EmailLoginCode.email == email)
+            .order_by(EmailLoginCode.created_at.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if latest is not None:
+        elapsed = (now - _as_utc(latest.created_at)).total_seconds()
+        if elapsed < settings.email_code_resend_seconds:
+            retry_after = max(1, int(math.ceil(settings.email_code_resend_seconds - elapsed)))
+            raise AppError(
+                429,
+                "code_rate_limited",
+                "Tunggu sebentar sebelum meminta kode baru.",
+                headers={"Retry-After": str(retry_after)},
+            )
+
+    code = generate_login_code()
+    await db.execute(
+        update(EmailLoginCode)
+        .where(EmailLoginCode.email == email, EmailLoginCode.consumed_at.is_(None))
+        .values(consumed_at=now)
+    )
+    db.add(
+        EmailLoginCode(
+            email=email,
+            code_hash=hash_login_code(email, code),
+            expires_at=now + timedelta(minutes=settings.email_code_ttl_minutes),
+        )
+    )
+    await db.flush()
+    try:
+        await send_login_code(email, code)
+    except AppError:
+        await db.rollback()
+        raise
+    await db.commit()
+    return EmailCodeRequestOut(
+        expires_in=settings.email_code_ttl_minutes * 60,
+        resend_after=settings.email_code_resend_seconds,
+    )
+
+
+@router.post("/email/verify", response_model=AuthOut)
+async def verify_email_code(
+    body: EmailCodeVerifyIn,
     request: Request,
     db: AsyncSession = Depends(get_db),
 ) -> AuthOut:
     settings = get_settings()
-    allowed_audiences = settings.google_client_id_list
-    if not allowed_audiences:
-        raise AppError(503, "google_not_configured", "Google Sign-In is not configured on the server.")
-    try:
-        info = await asyncio.to_thread(verify_google_id_token, body.id_token)
-    except Exception as exc:
-        logger.info("Google token verification failed: %s", type(exc).__name__)
-        raise AppError(401, "google_auth_failed", "Google sign-in could not be verified.") from exc
-    identity = validate_google_claims(info, allowed_audiences)
-    email, google_sub = identity.email, identity.sub
+    email = normalize_email(body.email)
+    code = (body.code or "").strip()
+    if not is_valid_email(email):
+        raise AppError(400, "invalid_email", "Masukkan alamat Gmail yang valid.")
 
-    user = (await db.execute(select(User).where(User.google_sub == google_sub))).scalar_one_or_none()
-    if user is None:
-        existing = (await db.execute(select(User).where(User.email == email))).scalar_one_or_none()
-        if existing is not None:
-            existing.google_sub = google_sub
-            user = existing
-        else:
-            user = User(
-                google_sub=google_sub,
-                email=email,
-                name=identity.name,
-                avatar_url=identity.avatar_url,
-                locale=identity.locale,
-            )
-            db.add(user)
-    if identity.name:
-        user.name = identity.name
-    if identity.avatar_url:
-        user.avatar_url = identity.avatar_url
     now = datetime.now(timezone.utc)
+    record = (
+        await db.execute(
+            select(EmailLoginCode)
+            .where(EmailLoginCode.email == email, EmailLoginCode.consumed_at.is_(None))
+            .order_by(EmailLoginCode.created_at.desc())
+            .limit(1)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if record is None:
+        raise AppError(400, "code_invalid", "Kode salah atau sudah kedaluwarsa.")
+
+    if _as_utc(record.expires_at) <= now:
+        record.consumed_at = now
+        await db.commit()
+        raise AppError(400, "code_expired", "Kode sudah kedaluwarsa. Minta kode baru.")
+
+    attempts = int(record.attempts or 0)
+    if attempts >= settings.email_code_max_attempts:
+        record.consumed_at = now
+        await db.commit()
+        raise AppError(429, "code_too_many_attempts", "Terlalu banyak percobaan. Minta kode baru.")
+
+    if len(code) != 6 or not code.isdigit() or not verify_login_code_hash(email, code, record.code_hash):
+        record.attempts = attempts + 1
+        exhausted = record.attempts >= settings.email_code_max_attempts
+        if exhausted:
+            record.consumed_at = now
+        await db.commit()
+        if exhausted:
+            raise AppError(429, "code_too_many_attempts", "Terlalu banyak percobaan. Minta kode baru.")
+        raise AppError(400, "code_invalid", "Kode salah. Periksa kembali email kamu.")
+
+    record.consumed_at = now
+    user = (await db.execute(select(User).where(User.email == email))).scalar_one_or_none()
+    if user is None:
+        user = User(
+            email=email,
+            name=_default_display_name(email),
+            locale="id",
+        )
+        db.add(user)
     user.last_login_at = now
     await db.flush()
     await ensure_default_ai_config(db, user)

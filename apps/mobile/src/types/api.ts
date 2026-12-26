@@ -30,6 +30,12 @@ export interface AuthResponse {
   user: User;
 }
 
+export interface EmailCodeRequestResponse {
+  ok: boolean;
+  expires_in: number;
+  resend_after: number;
+}
+
 export interface AIConfig {
   id: string;
   name: string;

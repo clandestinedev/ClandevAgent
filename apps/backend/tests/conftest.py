@@ -30,7 +30,14 @@ os.environ.update(
         "DATABASE_URL": TEST_DB_URL,
         "JWT_SECRET": "test-jwt-secret-0123456789abcdef0123456789abcdef",
         "APP_ENCRYPTION_KEY": base64.urlsafe_b64encode(b"0123456789abcdef0123456789abcdef").decode(),
-        "GOOGLE_CLIENT_IDS": "web-client.apps.googleusercontent.com,ios-client.apps.googleusercontent.com",
+        "RESEND_API_KEY": "re_test_key_0123456789abcdef",
+        "RESEND_API_URL": f"http://127.0.0.1:{_FAKE_PROVIDER.port}/resend/emails",
+        "EMAIL_FROM": "noreply@clandev.id",
+        "EMAIL_FROM_NAME": "ClandevAgent",
+        "EMAIL_ALLOWED_DOMAINS": "gmail.com,googlemail.com",
+        "EMAIL_CODE_TTL_MINUTES": "10",
+        "EMAIL_CODE_RESEND_SECONDS": "60",
+        "EMAIL_CODE_MAX_ATTEMPTS": "5",
         "DEFAULT_AI_ENABLED": "true",
         "DEFAULT_AI_NAME": "Clandev Free",
         "DEFAULT_AI_PROVIDER": "openai_compatible",
@@ -49,7 +56,7 @@ os.environ.update(
 
 TABLES = (
     "code_agent_events, code_agent_runs, code_changes, code_changesets, project_files, code_projects, drop_doc_jobs, "
-    "document_templates, memories, messages, chats, stored_files, ai_configs, auth_sessions, users"
+    "document_templates, memories, messages, chats, stored_files, ai_configs, auth_sessions, email_login_codes, users"
 )
 
 
@@ -182,7 +189,7 @@ def _sql(value: str) -> str:
 async def login_user(client: httpx.AsyncClient, email: str = "user@clandev.id", name: str = "Test User") -> dict:
     """Create a user + session directly in the test DB and mint real API tokens.
 
-    Production only accepts Google sign-in; tests seed credentials at the database
+    Production signs in with a Gmail OTP; tests seed credentials at the database
     layer so every HTTP request still goes through the real bearer auth dependency.
     """
     from app.core.security import create_access_token, hash_token, new_refresh_token
@@ -193,10 +200,9 @@ async def login_user(client: httpx.AsyncClient, email: str = "user@clandev.id", 
     now = datetime.now(timezone.utc)
     expires = now + timedelta(days=30)
     email_norm = email.strip().lower()
-    google_sub = f"test:{email_norm}:{user_id.hex[:8]}"
     _query_test_db(
-        "INSERT INTO users (id, google_sub, email, name, locale, memory_enabled, created_at, updated_at) VALUES "
-        f"({_sql(str(user_id))}, {_sql(google_sub)}, {_sql(email_norm)}, {_sql(name)}, 'id', true, "
+        "INSERT INTO users (id, email, name, locale, memory_enabled, created_at, updated_at) VALUES "
+        f"({_sql(str(user_id))}, {_sql(email_norm)}, {_sql(name)}, 'id', true, "
         f"{_sql(now.isoformat())}, {_sql(now.isoformat())});"
         "INSERT INTO auth_sessions (id, user_id, refresh_token_hash, expires_at, created_at) VALUES "
         f"({_sql(str(session_id))}, {_sql(str(user_id))}, {_sql(hash_token(raw_refresh))}, "

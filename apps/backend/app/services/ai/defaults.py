@@ -1,7 +1,7 @@
 """Built-in free model provisioning.
 
 Every user gets one server-managed ``AIConfig`` row (``is_system=True``) so the
-mobile app can chat immediately after Google sign-in without entering a key.
+mobile app can chat immediately after Gmail sign-in without entering a key.
 The credential comes from server environment variables, is encrypted with Fernet
 in the database, and is never returned to clients.
 """

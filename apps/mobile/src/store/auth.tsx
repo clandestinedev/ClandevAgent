@@ -15,7 +15,7 @@ interface AuthContextValue {
   status: AuthStatus;
   user: User | null;
   locale: Locale;
-  signInWithGoogle: (idToken: string) => Promise<void>;
+  signInWithEmailCode: (email: string, code: string) => Promise<void>;
   logout: () => Promise<void>;
   setLocale: (locale: Locale) => Promise<void>;
   updateProfile: (
@@ -115,9 +115,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => setUnauthorizedHandler(null);
   }, []);
 
-  const signInWithGoogle = useCallback(
-    async (idToken: string) => {
-      const data = await authApi.google(idToken);
+  const signInWithEmailCode = useCallback(
+    async (email: string, code: string) => {
+      const data = await authApi.verifyEmailCode(email, code);
       await applyAuthResponse(data);
     },
     [applyAuthResponse],
@@ -170,13 +170,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       status,
       user,
       locale,
-      signInWithGoogle,
+      signInWithEmailCode,
       logout,
       setLocale,
       updateProfile,
       refreshProfile,
     }),
-    [status, user, locale, signInWithGoogle, logout, setLocale, updateProfile, refreshProfile],
+    [status, user, locale, signInWithEmailCode, logout, setLocale, updateProfile, refreshProfile],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

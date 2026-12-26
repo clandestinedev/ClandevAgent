@@ -135,10 +135,10 @@ export default function SettingsScreen() {
               {user?.email}
             </AppText>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4, flexWrap: 'wrap' }}>
-              <View style={styles.googleBadge}>
-                <Ionicons name="checkmark-circle" size={13} color={colors.primaryGlow} />
+              <View style={styles.accountBadge}>
+                <Ionicons name="mail-outline" size={13} color={colors.primaryGlow} />
                 <AppText style={{ color: colors.primaryGlow, fontFamily: fonts.medium, fontSize: 11 }}>
-                  {t('settings.profileGoogle')}
+                  {t('settings.profileEmail')}
                 </AppText>
               </View>
               <AppText variant="mono" color={colors.textSecondary} style={{ fontSize: 9.5 }}>
@@ -260,7 +260,7 @@ const styles = StyleSheet.create({
     gap: 10,
     padding: 11,
   },
-  googleBadge: {
+  accountBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,

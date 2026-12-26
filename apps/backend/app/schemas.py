@@ -20,8 +20,19 @@ class ORMModel(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-class GoogleAuthIn(BaseModel):
-    id_token: str = Field(min_length=20, max_length=8192)
+class EmailCodeRequestIn(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
+
+
+class EmailCodeVerifyIn(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
+    code: str = Field(min_length=1, max_length=12)
+
+
+class EmailCodeRequestOut(BaseModel):
+    ok: bool = True
+    expires_in: int
+    resend_after: int
 
 
 class RefreshIn(BaseModel):
