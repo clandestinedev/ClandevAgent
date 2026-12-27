@@ -205,22 +205,22 @@ npx expo prebuild --platform android --clean --no-install
 # 3. Build release dengan URL backend yang akan dipakai perangkat
 cd android
 EXPO_PUBLIC_API_URL=https://api.example.com/api/v1 \
-  ./gradlew assembleRelease --no-daemon --max-workers=1 -PreactNativeArchitectures=arm64-v8a
+  ./gradlew assembleRelease --no-daemon --max-workers=1 -PreactNativeArchitectures=arm64-v8a,armeabi-v7a
 # Hasil: app/build/outputs/apk/release/app-release.apk
 ```
 
 Catatan build & signing:
-- Build release di repo ini memakai `-PreactNativeArchitectures=arm64-v8a` (satu ABI, APK ~41 MB), `--max-workers=1`, heap Gradle 1536 MB, dan Kotlin daemon 1024 MB karena mesin build hanya punya RAM 8 GB. Semua arsitektur bisa dibangun dengan menghapus flag arsitektur tersebut.
+- Build release universal ARM memakai `-PreactNativeArchitectures=arm64-v8a,armeabi-v7a` (APK ~58 MB), `--max-workers=1`, heap Gradle 1536 MB, dan Kotlin daemon 1024 MB karena mesin build hanya punya RAM 8 GB. Semua arsitektur bisa dibangun dengan menghapus flag arsitektur tersebut.
 - Template Gradle Expo secara default menandatangani release dengan debug keystore. Untuk distribusi nyata, tambahkan `signingConfigs.release` yang membaca env `CLANDEVAGENT_KEYSTORE_*` dan pilih di `buildTypes.release`; file `*.keystore`/`*.jks` sudah di-ignore dan tidak masuk repo.
 - Alternatif cloud: `npx eas-cli build -p android --profile preview` setelah login Expo dan mengatur `EXPO_PUBLIC_API_URL` serta signing credentials di EAS.
 
 Build rilis yang diunggah ke GitHub:
 
 - Repo: `https://github.com/clandestinedev/ClandevAgent`
-- APK: lihat tab **Releases** repo tersebut (asset `ClandevAgent-1.0.2.apk`).
-- Spesifikasi hasil build: `id.clandev.agent`, versionName `1.0.2`, versionCode `3`, targetSdk 36, minSdk 24, ABI `arm64-v8a`, ditandatangani APK Signature Scheme v2 (release key lokal di luar repo).
+- APK: lihat tab **Releases** repo tersebut (asset `ClandevAgent-1.0.3.apk`).
+- Spesifikasi hasil build: `id.clandev.agent`, versionName `1.0.3`, versionCode `4`, targetSdk 36, minSdk 24, ABI universal ARM `arm64-v8a` + `armeabi-v7a`, ditandatangani APK Signature Scheme v1+v2+v3 (release key lokal di luar repo).
 - SHA-1 sertifikat signing: `8A:A8:E1:27:06:CC:D5:4D:02:7B:E0:13:52:42:C9:AE:FB:72:0F:E9`.
-- SHA-256 file APK: `f4778b77f2a136933cd121791ef3836d4740a75f9aa7549df86807fa073d13ef` (42.799.800 byte).
+- SHA-256 file APK: `8a38f2425efd6ea010c2c13d5dede967c1a311d9d8ca234d64a4547db677ec26` (60.473.772 byte).
 - APK dibangun dengan `EXPO_PUBLIC_API_URL=http://192.168.45.154:8000/api/v1` (backend lokal di LAN yang sama saat build). Registrasi/login memakai email + password + kode verifikasi via Resend; pastikan backend dapat dijangkau dari perangkat dan `RESEND_API_KEY`/`EMAIL_FROM` di backend valid.
 
 ---
@@ -264,8 +264,8 @@ Status: `tsc --noEmit` lulus dan `expo export --platform web` sukses.
 ### Build & verifikasi APK
 
 - `gradle assembleRelease` selesai dengan `BUILD SUCCESSFUL` (648 actionable tasks; rebuild lokal mesin 8 GB RAM).
-- `apksigner verify` lulus untuk APK Signature Scheme v2; sertifikat `CN=ClandevAgent` (SHA-1 di atas).
-- `aapt2 dump badging` mengonfirmasi package `id.clandev.agent`, versionName `1.0.2`, versionCode `3`, targetSdk 36, native-code `arm64-v8a`.
+- `apksigner verify` lulus untuk APK Signature Scheme v1+v2+v3; sertifikat `CN=ClandevAgent` (SHA-1 di atas).
+- `aapt2 dump badging` mengonfirmasi package `id.clandev.agent`, versionName `1.0.3`, versionCode `4`, targetSdk 36, native-code `arm64-v8a` + `armeabi-v7a`.
 - Manifest `MainActivity` memakai `windowSoftInputMode=adjustNothing`; bundle JavaScript berisi `http://192.168.45.154:8000/api/v1`, endpoint `/auth/register/request`, `/auth/register/verify`, `/auth/login`, `/auth/email/request`, `/auth/email/verify`, serta `usesCleartextTraffic=true` untuk pengujian LAN.
 - Pengiriman email OTP nyata lewat endpoint `POST /auth/email/request` ke alamat Gmail pengguna sudah diterima Resend (`200`), dan rate limit 60 detik mengembalikan `429 code_rate_limited`; pengiriman email tujuan `register` ke `delivered@resend.dev` juga diterima Resend.
 - Login end-to-end dengan model default gratis nyata sudah diuji manual lewat backend + tokenrouter: `GET /ai-configs` membuat `Clandev Free`, lalu `POST /chats/{id}/messages` SSE HTTP 200 mengembalikan jawaban `halo`.
