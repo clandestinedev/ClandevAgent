@@ -192,29 +192,39 @@ Catatan deployment saat ini: API key Resend yang tersedia di environment build d
 
 ## 7. Build APK Android
 
-APK rilis dibangun dari native project hasil prebuild (folder `android/` tidak di-commit):
+### Build lokal
+
+Siapkan `JAVA_HOME`, `ANDROID_HOME`, dan URL backend di `apps/mobile/.env`. Ekspor empat variabel berikut dari konfigurasi lokal di luar repo.
+
+- `CLANDEVAGENT_KEYSTORE_FILE` berisi path absolut ke keystore rilis.
+- `CLANDEVAGENT_KEYSTORE_PASSWORD`, `CLANDEVAGENT_KEY_ALIAS`, dan `CLANDEVAGENT_KEY_PASSWORD` harus sesuai dengan kunci rilis sebelumnya.
+
+Expo membuat ulang folder `android/` saat prebuild. Plugin `withAndroidReleaseSigning` memasang konfigurasi Gradle untuk membaca variabel tersebut saat build lokal. Kunci debug tetap dipakai untuk varian debug. EAS mengelola signing sendiri.
 
 ```bash
-# 1. Prasyarat: JDK 17 + Android SDK; set JAVA_HOME dan ANDROID_HOME
 cd apps/mobile
-npm install
+npm ci
 npx expo prebuild --platform android --clean --no-install
-
-# 2. Tambahkan signingConfigs.release di android/app/build.gradle yang membaca
-#    env CLANDEVAGENT_KEYSTORE_FILE/PASSWORD/ALIAS/KEY_PASSWORD (lihat catatan).
-# 3. Build release dengan URL backend yang akan dipakai perangkat
-cd android
-EXPO_PUBLIC_API_URL=https://api.example.com/api/v1 \
-  ./gradlew assembleRelease --no-daemon --max-workers=1 -PreactNativeArchitectures=arm64-v8a,armeabi-v7a
-# Hasil: app/build/outputs/apk/release/app-release.apk
+./android/gradlew -p android :app:assembleRelease --no-daemon --no-parallel --max-workers=1 \
+  -PreactNativeArchitectures=arm64-v8a,armeabi-v7a,x86_64
+npm run apk:verify
 ```
 
-Catatan build & signing:
-- Build release universal ARM memakai `-PreactNativeArchitectures=arm64-v8a,armeabi-v7a` (APK ~58 MB), `--max-workers=1`, heap Gradle 1536 MB, dan Kotlin daemon 1024 MB karena mesin build hanya punya RAM 8 GB. Semua arsitektur bisa dibangun dengan menghapus flag arsitektur tersebut.
-- Template Gradle Expo secara default menandatangani release dengan debug keystore. Untuk distribusi nyata, tambahkan `signingConfigs.release` yang membaca env `CLANDEVAGENT_KEYSTORE_*` dan pilih di `buildTypes.release`; file `*.keystore`/`*.jks` sudah di-ignore dan tidak masuk repo.
-- Alternatif cloud: `npx eas-cli build -p android --profile preview` setelah login Expo dan mengatur `EXPO_PUBLIC_API_URL` serta signing credentials di EAS.
+APK ada di `apps/mobile/android/app/build/outputs/apk/release/app-release.apk`. Pengaturan `useLegacyPackaging` mengompresi library native sehingga Android mengekstraknya saat instalasi. Verifikasi memeriksa sertifikat rilis, alignment, manifest, versi dan kedua ABI ARM, lalu mencetak SHA-256 file.
 
-Build rilis yang diunggah ke GitHub:
+Untuk APK yang lebih kecil khusus HP ARM, gunakan `-PreactNativeArchitectures=arm64-v8a,armeabi-v7a`. Untuk memeriksa salinan APK dari perangkat, jalankan `npm run apk:verify -- /path/ke/file.apk` dari `apps/mobile`.
+
+### Jika Android menolak instalasi
+
+Bandingkan ukuran dan SHA-256 file di perangkat dengan file hasil build. Untuk melihat kode kesalahan lengkap dengan perangkat uji yang terhubung, jalankan dari `apps/mobile`.
+
+```bash
+adb install -r android/app/build/outputs/apk/release/app-release.apk
+```
+
+Jika muncul `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, periksa apakah versi yang sudah terpasang memakai sertifikat lain. Untuk `INSTALL_FAILED_VERSION_DOWNGRADE`, gunakan build dengan `versionCode` yang lebih tinggi. Hindari mencopot aplikasi sebelum mencadangkan data lokal.
+
+### Rilis 1.0.3 di GitHub
 
 - Repo: `https://github.com/clandestinedev/ClandevAgent`
 - APK: lihat tab **Releases** repo tersebut (asset `ClandevAgent-1.0.3.apk`).
@@ -261,11 +271,15 @@ Status: `tsc --noEmit` lulus dan `expo export --platform web` sukses.
 - Chat: saat keyboard terbuka composer terlihat di atas keyboard (EditText bottom `1488`, send button bottom `1486`, tools row bottom `1586`, keyboard top `1625`), tab bar `Drop Doc`/`Settings` tersembunyi sementara dan kembali setelah keyboard ditutup.
 - Kirim pesan `Halo e2e chat` dari keyboard terbuka berhasil dan balasan asisten streaming muncul.
 
-### Build & verifikasi APK
+### Build & verifikasi APK 1.0.4
 
-- `gradle assembleRelease` selesai dengan `BUILD SUCCESSFUL` (648 actionable tasks; rebuild lokal mesin 8 GB RAM).
-- `apksigner verify` lulus untuk APK Signature Scheme v1+v2+v3; sertifikat `CN=ClandevAgent` (SHA-1 di atas).
-- `aapt2 dump badging` mengonfirmasi package `id.clandev.agent`, versionName `1.0.3`, versionCode `4`, targetSdk 36, native-code `arm64-v8a` + `armeabi-v7a`.
+- Build lokal untuk `id.clandev.agent` memakai `versionCode` 5, minSdk 24, targetSdk 36 dan sertifikat yang sama dengan rilis 1.0.3.
+- Di emulator Android 15 Google ATD x86_64, APK 1.0.3 gagal dengan `INSTALL_FAILED_NO_MATCHING_ABIS`. APK 1.0.4 dengan kedua ABI ARM dan x86_64 berhasil dipasang, dibuka sampai formulir login, lalu dipasang ulang dengan `adb install --no-streaming -r`. Penyebab penolakan pada perangkat fisik belum terkonfirmasi.
+- `npm run apk:verify` lulus. Kedua ABI ARM memuat 28 library native terkompresi dan manifest memakai `extractNativeLibs=true`. Pemeriksaan juga menolak salinan terpotong dan APK dengan sertifikat debug.
+- `apksigner verify --min-sdk-version 23 --verbose` memverifikasi tanda tangan v1, v2 dan v3. Angka 23 hanya untuk menguji v1.
+
+### Pengujian sebelumnya pada versi 1.0.3
+
 - Manifest `MainActivity` memakai `windowSoftInputMode=adjustNothing`; bundle JavaScript berisi `http://192.168.45.154:8000/api/v1`, endpoint `/auth/register/request`, `/auth/register/verify`, `/auth/login`, `/auth/email/request`, `/auth/email/verify`, serta `usesCleartextTraffic=true` untuk pengujian LAN.
 - Pengiriman email OTP nyata lewat endpoint `POST /auth/email/request` ke alamat Gmail pengguna sudah diterima Resend (`200`), dan rate limit 60 detik mengembalikan `429 code_rate_limited`; pengiriman email tujuan `register` ke `delivered@resend.dev` juga diterima Resend.
 - Login end-to-end dengan model default gratis nyata sudah diuji manual lewat backend + tokenrouter: `GET /ai-configs` membuat `Clandev Free`, lalu `POST /chats/{id}/messages` SSE HTTP 200 mengembalikan jawaban `halo`.
