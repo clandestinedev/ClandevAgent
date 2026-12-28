@@ -15,140 +15,21 @@ import {
 import { useI18n } from '@/i18n';
 import { colors, fonts, radii } from '@/theme';
 
-type Segment =
-  | { type: 'code'; lang: string; content: string }
-  | { type: 'text'; content: string };
+import type { Token, Tokens } from 'marked';
+import { tokensFor, safeLink, mathText } from './parser';
+import { highlight } from './highlight';
 
-function splitSegments(markdown: string): Segment[] {
-  const lines = markdown.replace(/\r\n/g, '\n').split('\n');
-  const out: Segment[] = [];
-  let buffer: string[] = [];
-  let code: string[] | null = null;
-  let lang = '';
+const palette: Record<string,string> = {
+  keyword:colors.primaryGlow, string:colors.success, number:colors.warning, comment:colors.textSecondary,
+  name:'#f0abfc', attr:colors.info, title:colors.info, literal:colors.warning, built_in:colors.info,
+};
 
-  const flushText = () => {
-    if (buffer.length) {
-      out.push({ type: 'text', content: buffer.join('\n') });
-      buffer = [];
-    }
-  };
-
-  for (const line of lines) {
-    const fence = line.match(/^\s*```([\w+-]*)\s*$/);
-    if (fence) {
-      if (code === null) {
-        flushText();
-        code = [];
-        lang = fence[1] || 'text';
-      } else {
-        out.push({ type: 'code', lang, content: code.join('\n') });
-        code = null;
-        lang = '';
-      }
-      continue;
-    }
-    if (code !== null) code.push(line);
-    else buffer.push(line);
-  }
-  if (code !== null) out.push({ type: 'code', lang: lang || 'text', content: code.join('\n') });
-  flushText();
-  return out;
-}
-
-const INLINE_RE =
-  /(\*\*[^*\n]+\*\*|__[^_\n]+__|`[^`\n]+`|\[[^\]\n]+\]\((?:https?:\/\/|mailto:)[^)\s]+\)|\*[^*\n]+\*|_[^_\n]+_|(?:https?:\/\/)[^\s<)]+)/g;
-
-function openLink(url: string) {
-  if (/^(https?:\/\/|mailto:)/i.test(url)) {
-    void Linking.openURL(url).catch(() => undefined);
-  }
-}
-
-function renderInline(
-  text: string,
-  baseStyle: object,
-  keyPrefix: string,
-  linkColor: string = colors.primaryGlow,
-): React.ReactNode[] {
-  const nodes: React.ReactNode[] = [];
-  let lastIndex = 0;
-  let match: RegExpExecArray | null;
-  INLINE_RE.lastIndex = 0;
-  let idx = 0;
-  while ((match = INLINE_RE.exec(text)) !== null) {
-    if (match.index > lastIndex) {
-      nodes.push(
-        <Text key={`${keyPrefix}-t${idx++}`} style={baseStyle}>
-          {text.slice(lastIndex, match.index)}
-        </Text>,
-      );
-    }
-    const token = match[0];
-    const key = `${keyPrefix}-m${idx++}`;
-    if (token.startsWith('**') || token.startsWith('__')) {
-      nodes.push(
-        <Text key={key} style={[baseStyle, { fontFamily: fonts.semibold }]}>
-          {token.slice(2, -2)}
-        </Text>,
-      );
-    } else if (token.startsWith('`')) {
-      nodes.push(
-        <Text
-          key={key}
-          style={[
-            baseStyle,
-            {
-              fontFamily: fonts.mono,
-              fontSize: 12.5,
-              color: colors.primaryGlow,
-              backgroundColor: colors.elevated,
-            },
-          ]}
-        >
-          {` ${token.slice(1, -1)} `}
-        </Text>,
-      );
-    } else if (token.startsWith('[')) {
-      const link = token.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
-      if (link) {
-        nodes.push(
-          <Text
-            key={key}
-            style={[baseStyle, { color: linkColor, textDecorationLine: 'underline' }]}
-            onPress={() => openLink(link[2])}
-          >
-            {link[1]}
-          </Text>,
-        );
-      }
-    } else if (token.startsWith('http')) {
-      nodes.push(
-        <Text
-          key={key}
-          style={[baseStyle, { color: linkColor, textDecorationLine: 'underline' }]}
-          onPress={() => openLink(token)}
-        >
-          {token}
-        </Text>,
-      );
-    } else {
-      nodes.push(
-        <Text key={key} style={[baseStyle, { fontStyle: 'italic' }]}>
-          {token.slice(1, -1)}
-        </Text>,
-      );
-    }
-    lastIndex = match.index + token.length;
-  }
-  if (lastIndex < text.length) {
-    nodes.push(
-      <Text key={`${keyPrefix}-t${idx++}`} style={baseStyle}>
-        {text.slice(lastIndex)}
-      </Text>,
-    );
-  }
-  return nodes;
-}
+const Highlighted = React.memo(function Highlighted({code,lang}:{code:string;lang:string}) {
+  const spans=useMemo(()=>highlight(code,lang),[code,lang]);
+  return <Text selectable style={styles.codeText}>
+    {spans ? spans.map((span,i)=><Text key={i} style={{color:palette[span.scope || ''] || '#E9E4FF'}}>{span.text}</Text>) : code || ' '}
+  </Text>;
+});
 
 export function CodeBlock({ code, lang }: { code: string; lang: string }) {
   const { t } = useI18n();
@@ -176,7 +57,7 @@ export function CodeBlock({ code, lang }: { code: string; lang: string }) {
           <View style={[styles.codeDot, { backgroundColor: colors.border }]} />
           <View style={[styles.codeDot, { backgroundColor: colors.border }]} />
           <View style={[styles.codeDot, { backgroundColor: colors.primary }]} />
-          <Text style={styles.codeLang}>{lang.toUpperCase()}</Text>
+          <Text numberOfLines={1} style={styles.codeLang}>{lang.toUpperCase()}</Text>
         </View>
         <Pressable
           accessibilityRole="button"
@@ -196,202 +77,99 @@ export function CodeBlock({ code, lang }: { code: string; lang: string }) {
         </Pressable>
       </View>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ maxWidth: '100%' }}>
-        <Text selectable style={styles.codeText}>
-          {code || ' '}
-        </Text>
+        <Highlighted code={code} lang={lang}/>
       </ScrollView>
     </View>
   );
 }
 
-function parseTable(lines: string[]): { header: string[]; rows: string[][] } | null {
-  if (lines.length < 2) return null;
-  const splitRow = (line: string) =>
-    line
-      .trim()
-      .replace(/^\|/, '')
-      .replace(/\|$/, '')
-      .split('|')
-      .map((c) => c.trim());
-  const divider = splitRow(lines[1]);
-  if (!divider.length || !divider.every((cell) => /^:?-{2,}:?$/.test(cell))) return null;
-  const header = splitRow(lines[0]);
-  const rows = lines.slice(2).map(splitRow);
-  return { header, rows };
+const entities:Record<string,string> = {lt:'<',gt:'>',amp:'&',quot:'"',apos:"'",nbsp:'\u00a0'};
+function prose(text:string) {
+  return text.replace(/&([a-z]+|#x?[\da-f]+);/gi,(raw,name:string)=>{
+    if (Object.hasOwn(entities,name)) return entities[name];
+    const n = Number(name.slice(1).replace(/^x/i,'0x'));
+    return name.startsWith('#') && n>0 && n<=0x10ffff ? String.fromCodePoint(n) : raw;
+  }).replace(/\n/g,' ');
 }
 
-function ProseBlocks({ text, segmentKey, linkColor }: { text: string; segmentKey: string; linkColor?: string }) {
-  const lines = text.split('\n');
-  const blocks: React.ReactNode[] = [];
-  let i = 0;
-  let blockKey = 0;
-  const base = { color: colors.text, fontFamily: fonts.regular, fontSize: 14.5, lineHeight: 22 };
-
-  while (i < lines.length) {
-    const line = lines[i];
-    if (!line.trim()) {
-      i += 1;
-      continue;
-    }
-    const key = `${segmentKey}-b${blockKey++}`;
-
-    const heading = line.match(/^(#{1,6})\s+(.*)$/);
-    if (heading) {
-      const level = heading[1].length;
-      const size = level === 1 ? 19 : level === 2 ? 17 : 15.5;
-      blocks.push(
-        <Text
-          key={key}
-          style={{
-            color: colors.text,
-            fontFamily: fonts.semibold,
-            fontSize: size,
-            lineHeight: size + 6,
-            marginTop: blocks.length ? 6 : 1,
-            marginBottom: 3,
-            letterSpacing: -0.2,
-          }}
-        >
-          {renderInline(heading[2], { fontFamily: fonts.semibold, fontSize: size, lineHeight: size + 7, color: colors.text }, key, linkColor)}
-        </Text>,
-      );
-      i += 1;
-      continue;
-    }
-
-    if (/^\s*([-*_])\1{2,}\s*$/.test(line)) {
-      blocks.push(<View key={key} style={styles.hr} />);
-      i += 1;
-      continue;
-    }
-
-    // Table
-    if (line.includes('|') && i + 1 < lines.length && /\|?\s*:?-{2,}/.test(lines[i + 1])) {
-      let end = i + 2;
-      while (end < lines.length && lines[end].includes('|') && lines[end].trim()) end += 1;
-      const table = parseTable(lines.slice(i, end));
-      if (table) {
-        blocks.push(
-          <ScrollView key={key} horizontal showsHorizontalScrollIndicator={false} style={{ marginVertical: 4 }}>
-            <View style={styles.table}>
-              <View style={styles.tableRow}>
-                {table.header.map((cell, ci) => (
-                  <View key={ci} style={[styles.tableCell, styles.tableHeadCell]}>
-                    <Text style={[base, { fontFamily: fonts.semibold, fontSize: 12.5, lineHeight: 17 }]}>
-                      {renderInline(cell, { fontFamily: fonts.semibold, fontSize: 12.5, lineHeight: 17, color: colors.text }, `${key}-h${ci}`)}
-                    </Text>
-                  </View>
-                ))}
-              </View>
-              {table.rows.map((row, ri) => (
-                <View key={ri} style={styles.tableRow}>
-                  {table.header.map((_, ci) => (
-                    <View key={ci} style={styles.tableCell}>
-                      <Text style={[base, { fontSize: 13, lineHeight: 18 }]}>
-                        {renderInline(row[ci] || '', { fontFamily: fonts.regular, fontSize: 12.5, lineHeight: 17, color: colors.text }, `${key}-r${ri}c${ci}`)}
-                      </Text>
-                    </View>
-                  ))}
-                </View>
-              ))}
-            </View>
-          </ScrollView>,
-        );
-        i = end;
-        continue;
+function inline(tokens:Token[], color:string, depth=0):React.ReactNode {
+  return tokens.map((token,i)=>{
+    if (depth>20) return token.raw;
+    const nested = () => 'tokens' in token && token.tokens ? inline(token.tokens,color,depth+1) :
+      prose('text' in token ? token.text : token.raw);
+    switch (token.type) {
+      case 'br': return '\n';
+      case 'checkbox': return null;
+      case 'codespan': return <Text key={i} style={styles.inlineCode}>{token.text}</Text>;
+      case 'math': return <Text key={i} style={{fontStyle:'italic'}}>{mathText(token.text)}</Text>;
+      case 'strong': return <Text key={i} style={{fontFamily:fonts.bold}}>{nested()}</Text>;
+      case 'em': return <Text key={i} style={{fontStyle:'italic'}}>{nested()}</Text>;
+      case 'del': return <Text key={i} style={{textDecorationLine:'line-through'}}>{nested()}</Text>;
+      case 'link': case 'image': {
+        const url=safeLink(token.href);
+        return url ? <Text key={i} accessibilityRole="link" style={{color,textDecorationLine:'underline'}}
+          onPress={()=>void Linking.openURL(url)}>{nested() || url}</Text> : nested();
       }
+      default: return nested();
     }
+  });
+}
 
-    // Lists
-    if (/^\s*([-*+•]|\d+[.)])\s+/.test(line)) {
-      const ordered = /^\s*\d+[.)]\s+/.test(line);
-      const items: string[] = [];
-      while (i < lines.length) {
-        const m = lines[i].match(/^\s*(?:[-*+•]|\d+[.)])\s+(.*)$/);
-        if (!m) break;
-        items.push(m[1]);
-        i += 1;
+function blocks(tokens:Token[], color:string, depth=0): React.ReactNode {
+  return tokens.map((token,i)=>{
+    if (depth>12) return <Text key={i} style={styles.body}>{token.raw}</Text>;
+    const text = () => 'tokens' in token && token.tokens ? inline(token.tokens,color) :
+      'text' in token ? token.text : token.raw;
+    switch(token.type) {
+      case 'space': case 'def': case 'checkbox': return null;
+      case 'hr': return <View key={i} style={styles.hr}/>;
+      case 'heading': {
+        const size = [0,23,20,18,16,15,14][token.depth];
+        return <Text accessibilityRole="header" key={i} selectable
+          style={[styles.body,{fontFamily:fonts.bold,fontSize:size,lineHeight:size+8,marginTop:i?5:0}]}>{text()}</Text>;
       }
-      blocks.push(
-        <View key={key} style={{ gap: 4, marginVertical: 2 }}>
-          {items.map((item, ii) => (
-            <View key={ii} style={styles.listRow}>
-              {ordered ? (
-                <Text style={[base, { color: colors.primaryGlow, fontFamily: fonts.monoMedium, fontSize: 12, width: 19 }]}>
-                  {ii + 1}.
+      case 'code': return <CodeBlock key={i} code={token.text} lang={token.lang?.split(/\s+/)[0]?.slice(0,24) || 'text'}/>;
+      case 'blockquote': return <View key={i} style={[styles.quote,styles.stack]}>{blocks(token.tokens ?? [],color,depth+1)}</View>;
+      case 'list': {
+        const list=token as Tokens.List;
+        return <View key={i} style={{gap:list.loose?10:5}}>
+          {list.items.map((item,j)=><View key={j} style={styles.listRow}>
+            <Text style={[styles.body,{color:colors.primaryGlow}]}>{item.task ? (item.checked?'☑':'☐') :
+              list.ordered ? Number(list.start)+j+'.' : '•'}</Text>
+            <View style={{flex:1,minWidth:0,gap:5}}>{blocks(item.tokens,color,depth+1)}</View>
+          </View>)}
+        </View>;
+      }
+      case 'table': {
+        const table=token as Tokens.Table;
+        return <ScrollView key={i} horizontal nestedScrollEnabled style={{maxWidth:'100%'}}>
+          <View style={styles.table}>{[table.header,...table.rows].map((row,r)=>
+            <View key={r} style={styles.tableRow}>{row.map((cell,j)=>
+              <View key={j} style={[styles.tableCell,r===0 && styles.tableHeadCell]}>
+                <Text selectable style={[styles.body,{fontSize:13,textAlign:cell.align || 'left'},r===0 && {fontFamily:fonts.semibold}]}>
+                  {inline(cell.tokens,color)}
                 </Text>
-              ) : (
-                <View style={styles.bullet} />
-              )}
-              <Text style={[base, { flex: 1 }]}>
-                {renderInline(item, base, `${key}-li${ii}`, linkColor)}
-              </Text>
-            </View>
-          ))}
-        </View>,
-      );
-      continue;
-    }
-
-    // Blockquote
-    if (/^\s*>\s?/.test(line)) {
-      const quote: string[] = [];
-      while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
-        quote.push(lines[i].replace(/^\s*>\s?/, ''));
-        i += 1;
+              </View>)}</View>)}</View>
+        </ScrollView>;
       }
-      blocks.push(
-        <View key={key} style={styles.quote}>
-          <Text style={[base, { color: colors.textSecondary }]}>
-            {renderInline(quote.join('\n'), { ...base, color: colors.textSecondary }, key, linkColor)}
-          </Text>
-        </View>,
-      );
-      continue;
+      default: return <Text key={i} selectable style={styles.body}>{text() || token.raw}</Text>;
     }
-
-    // Paragraph: collect until blank line or a block starter.
-    const para: string[] = [line];
-    i += 1;
-    while (
-      i < lines.length &&
-      lines[i].trim() &&
-      !/^(#{1,6})\s+/.test(lines[i]) &&
-      !/^\s*([-*+•]|\d+[.)])\s+/.test(lines[i]) &&
-      !/^\s*>\s?/.test(lines[i]) &&
-      !/^\s*```/.test(lines[i])
-    ) {
-      para.push(lines[i]);
-      i += 1;
-    }
-    blocks.push(
-      <Text key={key} style={[base, { marginVertical: 1 }]}>
-        {renderInline(para.join('\n'), base, key, linkColor)}
-      </Text>,
-    );
-  }
-
-  const hasBlockElement = blocks.some((b) => React.isValidElement(b) && b.type !== Text);
-  return <View style={{ gap: hasBlockElement ? 7 : 2 }}>{blocks}</View>;
+  });
 }
 
-export function MarkdownRenderer({ content, linkColor }: { content: string; linkColor?: string }) {
-  const segments = useMemo(() => splitSegments(content), [content]);
-  return (
-    <View style={{ gap: 9 }}>
-      {segments.map((seg, index) =>
-        seg.type === 'code' ? (
-          <CodeBlock key={`code-${index}`} code={seg.content} lang={seg.lang} />
-        ) : (
-          <ProseBlocks key={`text-${index}`} text={seg.content} segmentKey={`s${index}`} linkColor={linkColor} />
-        ),
-      )}
-    </View>
-  );
-}
+export const MarkdownRenderer = React.memo(function MarkdownRenderer({ content, linkColor }: { content: string; linkColor?: string }) {
+  const tokens=useMemo(()=>tokensFor(content),[content]);
+  return <View style={styles.stack}>{blocks(tokens,linkColor || colors.primaryGlow)}</View>;
+});
 
 const styles = StyleSheet.create({
+  body: { color:colors.text,fontFamily:fonts.regular,fontSize:15,lineHeight:23,flexShrink:1,
+    ...(Platform.OS==='web' ? {overflowWrap:'anywhere'} as object : {}) },
+  stack: { minWidth:0,maxWidth:'100%',gap:10 },
+  inlineCode: { fontFamily:fonts.mono,fontSize:13,color:colors.primaryGlow,backgroundColor:colors.elevated },
   codeCard: {
+    minWidth:0,
+    maxWidth:'100%',
     backgroundColor: '#101017',
     borderRadius: radii.md,
     borderWidth: 1,
@@ -403,12 +181,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 10,
-    height: 32,
+    minHeight: 44,
     borderBottomWidth: 1,
     borderBottomColor: colors.borderSoft,
     backgroundColor: colors.elevated,
   },
   codeDots: {
+    flexShrink:1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
@@ -419,6 +198,7 @@ const styles = StyleSheet.create({
     borderRadius: 3,
   },
   codeLang: {
+    flexShrink:1,
     marginLeft: 6,
     color: colors.textSecondary,
     fontFamily: fonts.monoMedium,
@@ -463,7 +243,7 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.borderSoft,
   },
   tableCell: {
-    minWidth: 96,
+    width: 145,
     paddingHorizontal: 8,
     paddingVertical: 5,
     borderRightWidth: 1,

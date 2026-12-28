@@ -11,12 +11,15 @@ import {
 } from 'react-native';
 
 import { AppText } from '@/components/ui/AppText';
+import { formatBytes } from '@/lib/format';
+import type { Transfer } from '@/hooks/useAttachments';
 import { BottomSheet } from '@/components/ui/BottomSheet';
 import { useI18n } from '@/i18n';
 import { colors, fonts, radii, shadows } from '@/theme';
 import type { AIConfig, AttachmentRef } from '@/types/api';
 
 export interface ChatComposerProps {
+  transfer: Transfer | null;
   value: string;
   onChangeText: (text: string) => void;
   onSend: () => void;
@@ -84,6 +87,7 @@ function ToolRow({
 }
 
 export function ChatComposer({
+  transfer,
   value,
   onChangeText,
   onSend,
@@ -108,12 +112,26 @@ export function ChatComposer({
   const [toolsOpen, setToolsOpen] = useState(false);
   const canSearch = !!selectedConfig?.capabilities.includes('web_search');
   const canImage = !!selectedConfig?.capabilities.includes('image_generation') && selectedConfig?.provider !== 'anthropic';
+  const blocked = pending.length && imageMode ? t('attachments.generation') :
+    pending.some(p=>p.kind==='image') && !selectedConfig?.capabilities.includes('vision') ? t('chat.errorVision') : '';
+  canSend = canSend && !blocked;
   const showSend = generating || canSend;
   const hasActiveTools = (webSearch && canSearch) || (imageMode && canImage);
 
   return (
     <View style={[styles.wrap, { paddingBottom: Math.max(bottomInset, 8) }]}>
       <View style={[styles.card, shadows.card]}>
+        {blocked ? <AppText variant="small" color={colors.warning} style={{marginBottom:6}}>{blocked}</AppText> : null}
+        {transfer && <View style={{flexDirection:'row',alignItems:'center',gap:8}}>
+          <AppText numberOfLines={2} variant="small" style={{flex:1}}>
+            {transfer.failed ? t('attachments.uploadFailed',{name:transfer.name}) :
+              transfer.name + ' · ' + Math.floor(transfer.ratio*100) + '%'}
+          </AppText>
+          {transfer.failed && <Pressable accessibilityRole="button" onPress={transfer.retry} style={{paddingVertical:13}}>
+            <AppText color={colors.primaryGlow}>{t('common.retry')}</AppText></Pressable>}
+          <Pressable accessibilityRole="button" onPress={transfer.cancel} style={{paddingVertical:13}}>
+            <AppText>{t('common.cancel')}</AppText></Pressable>
+        </View>}
         {pending.length > 0 || uploading ? (
           <ScrollView
             horizontal
@@ -129,7 +147,7 @@ export function ChatComposer({
                   <Ionicons name="document-text-outline" size={13} color={colors.primaryGlow} />
                 )}
                 <AppText variant="small" numberOfLines={1} style={{ maxWidth: 118, fontSize: 11.5 }}>
-                  {item.original_name}
+                  {item.original_name} · {formatBytes(item.size_bytes)}
                 </AppText>
                 <Pressable
                   accessibilityRole="button"
@@ -141,7 +159,7 @@ export function ChatComposer({
                 </Pressable>
               </View>
             ))}
-            {uploading ? (
+            {uploading && !transfer ? (
               <View style={styles.chip}>
                 <ActivityIndicator size="small" color={colors.primaryGlow} style={{ transform: [{ scale: 0.65 }] }} />
                 <AppText variant="small" color={colors.textSecondary} style={{ fontSize: 11.5 }}>
@@ -178,7 +196,7 @@ export function ChatComposer({
             accessibilityLabel={t('chat.attach')}
             onPress={onAttach}
             hitSlop={5}
-            disabled={uploading}
+            disabled={uploading || generating}
             style={({ pressed }) => [styles.attachBtn, pressed && { opacity: 0.7 }]}
           >
             {uploading ? (

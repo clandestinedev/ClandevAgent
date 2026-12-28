@@ -8,6 +8,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Query, Response, UploadFile, status
 from sqlalchemy import or_, select
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
@@ -15,7 +16,7 @@ from app.api.serializers import file_out
 from app.core.config import get_settings
 from app.core.errors import AppError, conflict, not_found
 from app.core.security import decode_file_access_token
-from app.db.models import DocumentTemplate, DropDocJob, StoredFile, User
+from app.db.models import DocumentTemplate, DropDocJob, StoredFile, User, Message
 from app.db.session import get_db
 from app.schemas import StoredFileOut
 from app.services.documents.extract import (
@@ -51,6 +52,15 @@ async def store_uploaded_file(
         raise AppError(413, "file_too_large", "The uploaded file is too large.")
     ext = validate_extension(name, allowed_exts)
     mime_type = mime_for_ext(ext)
+    if ext in IMAGE_EXTS:
+        valid = {
+            "image/jpeg": data.startswith(b"\xff\xd8\xff"),
+            "image/png": data.startswith(b"\x89PNG\r\n\x1a\n"),
+            "image/gif": data.startswith((b"GIF87a", b"GIF89a")),
+            "image/webp": data.startswith(b"RIFF") and data[8:12] == b"WEBP",
+        }
+        if not valid.get(mime_type) or len(data) < 16:
+            raise AppError(400, "invalid_file", "Invalid image.")
     text: str | None = None
     if ext not in IMAGE_EXTS and extract:
         text = extract_text(data, ext)
@@ -78,7 +88,7 @@ async def upload_file(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> StoredFileOut:
-    data = await file.read()
+    data = await file.read(get_settings().max_upload_bytes + 1)
     filename = file.filename or "file"
     if kind == "attachment":
         allowed = DOCUMENT_EXTS | IMAGE_EXTS
@@ -150,6 +160,8 @@ async def delete_file(
     ).scalar_one_or_none()
     if template_ref is not None or job_ref is not None:
         raise conflict("file_in_use", "This file is still used by a template or Drop Doc task.")
+    if await db.scalar(select(Message.id).where(Message.attachments.cast(JSONB).contains([{"file_id": str(file_id)}])).limit(1)):
+        raise conflict("file_in_use", "This file belongs to a chat.")
     storage_key = stored.storage_key
     await db.delete(stored)
     await db.commit()

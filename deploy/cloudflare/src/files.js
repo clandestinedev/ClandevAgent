@@ -81,6 +81,16 @@ export async function upload(c,file,kind) {
   if (file.size>limit) fail(413,'file_too_large');
   const bytes=new Uint8Array(await file.arrayBuffer());
   let text='';
+  if (mime[ext].startsWith('image/')) {
+    const head=String.fromCharCode(...bytes.slice(0,12));
+    const valid = {
+      'image/jpeg':head.startsWith('\xff\xd8\xff'),
+      'image/png':head.startsWith('\x89PNG\r\n\x1a\n'),
+      'image/gif':/^GIF8[79]a/.test(head),
+      'image/webp':head.startsWith('RIFF') && head.endsWith('WEBP'),
+    };
+    if (!valid[mime[ext]] || file.size<16) fail(400,'invalid_file');
+  }
   if (!mime[ext].startsWith('image/')) {
     try { text=await extract(bytes,ext); } catch { fail(400,'invalid_file'); }
   }
@@ -99,6 +109,7 @@ export async function files(c,id,action,data) {
   }
   if (method==='GET') return json(publicFile(c,file));
   if (method==='DELETE') {
+    if (store.sql.exec("SELECT 1 FROM records r, json_each(r.data,'$.attachments') a WHERE r.kind='message' AND a.value=? LIMIT 1",id).toArray().length) fail(409,'file_in_use');
     if (store.sql.exec("SELECT 1 FROM records WHERE kind IN ('template','dropdoc') AND (json_extract(data,'$.file_id')=? OR json_extract(data,'$.source_id')=?) LIMIT 1",id,id).toArray().length) fail(409,'file_in_use');
     store.del('file',id);
     store.sql.exec('DELETE FROM chunks WHERE id=?',id);

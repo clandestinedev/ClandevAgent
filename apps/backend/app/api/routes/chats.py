@@ -210,6 +210,10 @@ def _validate_generation_setup(
     has_image_attachment = any(
         f.mime_type.startswith("image/") or ext_of(f.original_name) in IMAGE_EXTS for f in files
     )
+    if sum(f.size_bytes for f in files if f.mime_type.startswith("image/")) > 12 * 1024 * 1024:
+        raise AppError(413, "file_too_large", "Images exceed 12 MB.")
+    if options.generate_image and files:
+        raise AppError(400, "conflicting_tools", "Image generation cannot accept attachments.")
     if options.generate_image:
         if "image_generation" not in config.capabilities:
             raise AppError(400, "image_generation_not_supported", "This model is not configured for image generation.")

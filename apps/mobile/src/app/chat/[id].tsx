@@ -27,19 +27,10 @@ import { useI18n } from '@/i18n';
 import {
   ApiError,
   chatApi,
-  resolveUrl,
   type SSEEvent,
 } from '@/lib/api';
 import { describeCode, describeError, isAbortError } from '@/lib/errors';
-import {
-  DOCUMENT_EXTENSIONS,
-  IMAGE_EXTENSIONS,
-  MAX_UPLOAD_BYTES,
-  isAllowed,
-  uploadPickedFile,
-  type PickedFile,
-} from '@/lib/files';
-import { formatBytes } from '@/lib/format';
+import { useAttachments } from '@/hooks/useAttachments';
 import { useActivity } from '@/store/activity';
 import { useAuth } from '@/store/auth';
 import { takePendingSend, type PendingSend } from '@/store/pendingSend';
@@ -91,8 +82,7 @@ export default function ChatConversationScreen() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [input, setInput] = useState('');
-  const [pending, setPending] = useState<AttachmentRef[]>([]);
-  const [uploading, setUploading] = useState(false);
+  const { pending, setPending, handlePicked, transfer, uploading, remove } = useAttachments();
   const [webSearch, setWebSearch] = useState(false);
   const [imageMode, setImageMode] = useState(false);
   const [composerError, setComposerError] = useState<string | null>(null);
@@ -309,7 +299,7 @@ export default function ChatConversationScreen() {
               flushTimerRef.current = null;
               const latest = streamRef.current;
               if (latest && mountedRef.current) setStreaming({ ...latest });
-            }, 40);
+            }, cur.content.length > 12000 ? 200 : 80);
           }
           return;
         }
@@ -338,6 +328,7 @@ export default function ChatConversationScreen() {
           const finalMessage = data?.message as Message | undefined;
           const finalChat = data?.chat as Chat | undefined;
           clearFlush();
+          setStreaming(null);
           if (finalMessage) {
             setMessages((prev) => {
               const idx = prev.findIndex((m) => m.id === finalMessage.id);
@@ -482,46 +473,6 @@ export default function ChatConversationScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading, models.loading, models.error, modelConfigs, selectedConfig, selectedId]);
 
-  const handlePicked = async (files: PickedFile[], kind: 'image' | 'document') => {
-    if (pending.length + files.length > 6) {
-      showToast(t('attachments.limitReached'), 'danger');
-      return;
-    }
-    setUploading(true);
-    for (const file of files) {
-      const allowedExts = kind === 'image' ? IMAGE_EXTENSIONS : DOCUMENT_EXTENSIONS;
-      if (!isAllowed(file.name, allowedExts)) {
-        showToast(t('attachments.unsupported'), 'danger');
-        continue;
-      }
-      if (file.size && file.size > MAX_UPLOAD_BYTES) {
-        showToast(t('attachments.tooLarge', { size: formatBytes(MAX_UPLOAD_BYTES) }), 'danger');
-        continue;
-      }
-      const taskId = `upload-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-      startTask({ id: taskId, kind: 'upload', title: file.name, stage: 'working' });
-      try {
-        const stored = await uploadPickedFile(file, 'attachment');
-        setPending((prev) => [
-          ...prev,
-          {
-            file_id: stored.id,
-            original_name: stored.original_name,
-            mime_type: stored.mime_type,
-            size_bytes: stored.size_bytes,
-            kind,
-            content_url: resolveUrl(stored.content_url),
-          },
-        ]);
-        finishTask(taskId, 'done');
-      } catch (err) {
-        finishTask(taskId, 'failed', 'upload_failed');
-        showToast(describeError(err, t, 'attachments.uploadFailed'), 'danger');
-      }
-    }
-    setUploading(false);
-  };
-
   const handleSend = () => {
     if (busyRef.current || uploading) return;
     const content = input.trim();
@@ -529,6 +480,14 @@ export default function ChatConversationScreen() {
     if (!cfg) {
       setPickerOpen(true);
       setComposerError(t('chat.errorNoConfig'));
+      return;
+    }
+    if (pending.some(p=>p.kind==='image') && !models.selectedConfig?.capabilities.includes('vision')) {
+      setComposerError(t('chat.errorVision'));
+      return;
+    }
+    if (imageMode && pending.length) {
+      setComposerError(t('attachments.generation'));
       return;
     }
     if (!content && pending.length === 0) {
@@ -752,7 +711,8 @@ export default function ChatConversationScreen() {
           onStop={() => void requestStop()}
           onAttach={() => setAttachOpen(true)}
           onOpenModels={() => setPickerOpen(true)}
-          onRemoveAttachment={(fileId) => setPending((prev) => prev.filter((p) => p.file_id !== fileId))}
+          transfer={transfer}
+          onRemoveAttachment={remove}
           generating={!!streaming}
           uploading={uploading}
           pending={pending}

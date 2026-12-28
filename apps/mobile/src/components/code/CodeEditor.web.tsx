@@ -55,7 +55,7 @@ export function CodeEditor({ value, onChangeText, language, style, testID }: Cod
         ref={iframeRef}
         title="Code editor"
         srcDoc={html}
-        sandbox="allow-scripts allow-same-origin"
+        sandbox="allow-scripts"
         style={{
           border: 'none',
           width: '100%',

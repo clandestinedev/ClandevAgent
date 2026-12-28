@@ -8,16 +8,18 @@ export function emit(c, run, kind, data = {}, files = []) {
   const seq = ++run.last_event_seq;
   c.store.put('event', {
     id: eventId(run.id, seq), run_id: run.id, task_id: run.id, seq, kind, type: kind, timestamp: now(),
-    status: run.status, activity: run.activity, stage_status: data.step?.status ?? null,
+    status: run.status, activity: run.activity, iterations: run.iterations, mode: run.mode,
+    correlation_id: run.correlation_id, stage_status: data.step?.status ?? null,
     summary: data.log?.message ?? data.step?.summary ?? run.summary, files, data,
   }, run.id);
   c.store.put('agent_run', run, run.project_id);
   c.events.dispatchEvent(new Event(run.id));
 }
 
-export function log(c, run, message, level = 'info', files = []) {
-  const entry = { ts: now(), level, scope: run.activity, message, files };
+export function log(c, run, message, level = 'info', files = [], details = {}) {
+  const entry = { ts: now(), level, scope: run.activity, message, files, ...details };
   run.logs.push(entry);
+  if (run.logs.length > 240) run.logs.shift();
   emit(c, run, 'log', { log: entry }, files);
 }
 
@@ -35,11 +37,14 @@ export function startStep(c, run, activity, title, files = [], approval = false)
 }
 
 export function endStep(c, run, step, status = 'completed', summary = step.title) {
-  Object.assign(step, { status, summary, finished_at: now() });
+  Object.assign(step, { status, summary, finished_at: now(), duration_ms: Date.now()-Date.parse(step.started_at) });
   emit(c, run, 'step', { step }, step.files);
 }
 
 export function finish(c, run, status, summary, data = {}) {
+  if (status === 'failed' || status === 'cancelled') {
+    log(c, run, summary, status === 'failed' ? 'error' : 'warning', [], {code:data.error});
+  }
   for (const step of run.steps) {
     if (step.status === 'running') endStep(c, run, step, status === 'failed' ? 'failed' : 'skipped', summary);
     if (step.status === 'pending' && status !== 'waiting_approval') {
@@ -50,7 +55,7 @@ export function finish(c, run, status, summary, data = {}) {
   run.summary = summary;
   run.error = data.error ?? null;
   run.finished_at = status === 'waiting_approval' ? null : now();
-  run.duration_ms = run.started_at ? Math.max(0, Date.now() - Date.parse(run.started_at)) : 0;
+  run.duration_ms ??= run.started_at ? Math.max(0, Date.now() - Date.parse(run.started_at)) : 0;
   emit(c, run, 'status', { ...data, changeset_id: run.changeset_id, requires_approval: run.requires_approval },
     run.files.map(file => file.path));
 }

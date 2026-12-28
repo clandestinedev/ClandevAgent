@@ -110,7 +110,7 @@ async def _load_generation_context(
                 continue
     files: dict[uuid.UUID, StoredFile] = {}
     if file_ids:
-        file_rows = (await db.execute(select(StoredFile).where(StoredFile.id.in_(file_ids)))).scalars().all()
+        file_rows = (await db.execute(select(StoredFile).where(StoredFile.id.in_(file_ids), StoredFile.user_id == user.id))).scalars().all()
         files = {f.id: f for f in file_rows}
 
     memories: list[str] = []
@@ -202,7 +202,7 @@ async def _load_generation_context(
     storage = get_storage()
     for meta, stored in image_metas:
         if stored is None:
-            continue
+            raise AppError(400, "attachment_not_found", "Image is unavailable.")
         try:
             raw = await storage.read(stored.storage_key)
             image_inputs.append(
@@ -211,9 +211,8 @@ async def _load_generation_context(
                     "data_base64": base64.b64encode(raw).decode("ascii"),
                 }
             )
-        except Exception:
-            logger.warning("Could not load image attachment %s for generation", stored.id)
-            current_text += f"\n\n[Attached image could not be loaded: {stored.original_name}]"
+        except Exception as exc:
+            raise AppError(503, "storage_error", "Image could not be loaded.") from exc
 
     provider_messages.append(
         ProviderMessage(

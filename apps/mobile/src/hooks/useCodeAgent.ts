@@ -28,6 +28,7 @@ const KNOWN_STAGES: ActivityStage[] = [
   'generating',
   'generating_image',
   'planning',
+  'reviewing',
   'reading_files',
   'analyzing_code',
   'creating_files',
@@ -77,6 +78,7 @@ export function useCodeAgent({
   const { startTask, updateTask, finishTask, removeTask } = useActivity();
 
   const [runs, setRuns] = useState<CodeAgentRun[]>([]);
+  const [maxIterations, setMaxIterations] = useState(3);
   const [liveStream, setLiveStream] = useState<LiveCodeStream | null>(null);
   const [workingFiles, setWorkingFiles] = useState<string[]>([]);
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -152,6 +154,7 @@ export function useCodeAgent({
       if (index === -1) return [run, ...prev].slice(0, 20);
       // Keep the list ordered by creation: newest first, but preserve position of updates.
       const next = [...prev];
+      if (prev[index].last_event_seq > run.last_event_seq) return prev;
       next[index] = run;
       return next;
     });
@@ -170,11 +173,12 @@ export function useCodeAgent({
         const fresh = await codeApi.getAgentRun(runId);
         upsertRun(fresh);
         return fresh;
-      } catch {
+      } catch (err) {
+        if (mountedRef.current) setPanelError(describeError(err,t,'code.agent.connectionLost'));
         return null;
       }
     },
-    [upsertRun],
+    [upsertRun,t],
   );
 
   const followRun = useCallback(
@@ -204,10 +208,12 @@ export function useCodeAgent({
         },
       });
 
+      let cursor = afterSeq;
       const handleEvent = (evt: SSEEvent) => {
         if (evt.event !== 'activity') return;
         const d = evt.data as CodeAgentEvent;
-        if (!d || d.run_id !== runId) return;
+        if (!d || d.run_id !== runId || controller.signal.aborted || d.seq <= cursor) return;
+        cursor = d.seq;
         if (d.kind === 'status') {
           const status = d.status;
           setRuns((prev) =>
@@ -217,6 +223,8 @@ export function useCodeAgent({
               return {
                 ...r,
                 status: status || r.status,
+                iterations: d.iterations ?? r.iterations,
+                mode: d.mode ?? r.mode,
                 activity: d.activity ?? r.activity,
                 summary: d.summary || r.summary,
                 last_event_seq: d.seq,
@@ -279,7 +287,7 @@ export function useCodeAgent({
           if (!path || typeof delta !== 'string') return;
           const action = (d.data?.action as 'create' | 'update' | 'delete') || 'update';
           setLiveStream((prev) =>
-            prev && prev.runId === runId && prev.path === path
+            prev && prev.runId === runId && prev.path === path && !d.data.reset
               ? { ...prev, content: prev.content + delta }
               : { runId, path, action, content: delta },
           );
@@ -297,7 +305,7 @@ export function useCodeAgent({
           setPanelError(describeError(err, t, 'code.workspace.assistantError'));
         }
       } finally {
-        if (streamRunRef.current === runId) {
+        if (streamAbortRef.current === controller) {
           streamAbortRef.current = null;
           streamRunRef.current = null;
         }
@@ -311,7 +319,7 @@ export function useCodeAgent({
             if (fresh.status === 'waiting_approval') finishMirror(runId, 'done');
             else if (fresh.status === 'failed') finishMirror(runId, 'failed', fresh.error);
             else if (fresh.status === 'cancelled') finishMirror(runId, 'stopped');
-          } else if (fresh && isActiveStatus(fresh.status) && mountedRef.current) {
+          } else if (mountedRef.current) {
             // Network drop while the backend is still working: resume from the last persisted event.
             if (reconnectAttemptsRef.current < 5) {
               reconnectAttemptsRef.current += 1;
@@ -321,8 +329,8 @@ export function useCodeAgent({
                 if (streamRunRef.current !== null) return;
                 const current = runsRef.current.find((r) => r.id === runId);
                 if (!current || !isActiveStatus(current.status)) return;
-                void followRunRef.current?.(current, current.last_event_seq || 0, false);
-              }, 1200);
+                void followRunRef.current?.(current, Math.max(cursor,current.last_event_seq || 0), false);
+              }, 1200 * reconnectAttemptsRef.current);
             } else {
               setPanelError(t('code.agent.connectionLost'));
               finishMirror(runId, 'failed', 'stream_disconnected');
@@ -385,7 +393,7 @@ export function useCodeAgent({
       try {
         const ok = await flushSaveRef.current();
         if (!ok) return false;
-        const created = await codeApi.createAgentRun(projectId, { prompt: clean, model_config_id: cfg.id });
+        const created = await codeApi.createAgentRun(projectId, { prompt: clean, model_config_id: cfg.id, max_iterations:maxIterations });
         if (!mountedRef.current) return true;
         upsertRun(created);
         setLiveStream(null);
@@ -401,7 +409,7 @@ export function useCodeAgent({
         if (mountedRef.current) setStarting(false);
       }
     },
-    [followRun, projectId, t, upsertRun],
+    [followRun, projectId, t, upsertRun,maxIterations],
   );
 
   const retryRun = useCallback(
@@ -411,6 +419,7 @@ export function useCodeAgent({
       setRetrying(true);
       setPanelError(null);
       try {
+        if (!await flushSaveRef.current()) return false;
         const next = await codeApi.retryAgentRun(runId);
         if (!mountedRef.current) return true;
         upsertRun(next);
@@ -434,8 +443,10 @@ export function useCodeAgent({
 
   const adoptRuns = useCallback(
     (list: CodeAgentRun[]) => {
-      setRuns(list);
-      const first = list[0];
+      const ordered = [...list].sort((a,b)=>Number(isActiveStatus(b.status))-Number(isActiveStatus(a.status)) ||
+        Date.parse(b.created_at)-Date.parse(a.created_at));
+      setRuns(ordered);
+      const first = ordered[0];
       if (first && isActiveStatus(first.status)) {
         void followRun(first, first.last_event_seq || 0, true);
       }
@@ -449,6 +460,8 @@ export function useCodeAgent({
   }, []);
 
   return {
+    maxIterations,
+    setMaxIterations,
     runs,
     latestRun,
     liveStream,

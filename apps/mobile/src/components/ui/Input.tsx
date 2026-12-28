@@ -12,6 +12,7 @@ import {
 import { colors, fonts, radii } from '@/theme';
 
 import { AppText } from './AppText';
+import { FormFocus } from './Screen';
 
 export interface InputProps extends Omit<TextInputProps, 'style'> {
   label?: string;
@@ -40,6 +41,9 @@ export const Input = forwardRef<React.ComponentRef<typeof TextInput>, InputProps
   ref,
 ) {
   const borderColor = error ? colors.danger : colors.border;
+  const focus = React.useContext(FormFocus);
+  const inner = React.useRef<React.ComponentRef<typeof TextInput>>(null);
+  React.useImperativeHandle(ref, () => inner.current!, []);
 
   return (
     <View style={containerStyle}>
@@ -75,8 +79,11 @@ export const Input = forwardRef<React.ComponentRef<typeof TextInput>, InputProps
           </View>
         ) : null}
         <TextInput
-          ref={ref}
+          ref={inner}
           {...rest}
+          accessibilityLabel={rest.accessibilityLabel ?? label}
+          onFocus={event => { focus?.(inner.current); rest.onFocus?.(event); }}
+          onBlur={event => { focus?.(null); rest.onBlur?.(event); }}
           multiline={multiline}
           placeholderTextColor="rgba(165, 161, 181, 0.55)"
           selectionColor={colors.primaryGlow}
@@ -119,7 +126,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    minHeight: 42,
+    minHeight: 46,
     borderRadius: radii.md,
     borderWidth: 1,
     paddingHorizontal: 11,
@@ -148,7 +155,7 @@ const styles = StyleSheet.create({
     fontSize: 14.5,
     lineHeight: 20,
     paddingVertical: 0,
-    minHeight: 40,
+    minHeight: 44,
     ...(typeof navigator !== 'undefined' && /web/i.test(navigator.product || '')
       ? ({ outlineStyle: 'none' } as object)
       : {}),

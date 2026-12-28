@@ -138,7 +138,7 @@ export function DiffReviewSheet({
   onClose: () => void;
   onApply: (cs: CodeChangeSet) => void;
   onReject: (cs: CodeChangeSet) => void;
-  onUndo: (cs: CodeChangeSet) => void;
+  onUndo: (cs: CodeChangeSet, changeId?: string) => void;
   busyAction: DiffBusyAction;
 }) {
   const { t } = useI18n();
@@ -219,7 +219,15 @@ export function DiffReviewSheet({
               {t('code.workspace.noChanges')}
             </AppText>
           ) : (
-            cs.changes.map((change) => <DiffBlock key={change.id} change={change} />)
+            cs.changes.map(change => (
+              <View key={change.id} style={{gap:6}}>
+                <DiffBlock change={change} />
+                {change.status === 'reverted' ? <AppText variant="small">{t('code.workspace.undoneBadge')}</AppText> :
+                  cs.status === 'applied' && change.status === 'applied' && cs.changes.length > 1 ?
+                    <Button label={t('code.diff.undo') + ' · ' + change.path} size="sm" variant="secondary"
+                      disabled={!!busyAction} onPress={() => onUndo(cs,change.id)} /> : null}
+              </View>
+            ))
           )}
         </View>
       ) : null}

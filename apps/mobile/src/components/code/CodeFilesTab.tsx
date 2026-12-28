@@ -1,5 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
+import { Input } from '@/components/ui/Input';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { AppText } from '@/components/ui/AppText';
@@ -40,6 +41,7 @@ export function CodeFilesTab({
   onOpenFile,
   onAddFile,
   onDeleteFile,
+  onRename,
   onOpenDiff,
   onGoChat,
 }: {
@@ -51,10 +53,13 @@ export function CodeFilesTab({
   onOpenFile: (file: ProjectFile) => void;
   onAddFile: () => void;
   onDeleteFile: (file: ProjectFile) => void;
+  onRename: (file: ProjectFile) => void;
   onOpenDiff: (cs: CodeChangeSet) => void;
   onGoChat: () => void;
 }) {
   const { t } = useI18n();
+  const [query,setQuery] = useState('');
+  const [closed,setClosed] = useState<string[]>([]);
   const active = latestRun?.status === 'queued' || latestRun?.status === 'running';
   const proposed = activeChangeset && activeChangeset.status === 'proposed' ? activeChangeset : null;
 
@@ -77,18 +82,32 @@ export function CodeFilesTab({
       list.push({ path: liveStream.path, pseudo: true, working: true, changeSetId: proposed?.id });
     }
     return list.sort((a, b) => {
-      // Active working files bubble to the top, then staged proposals, then alphabetical.
-      if (a.working !== b.working) return a.working ? -1 : 1;
-      const aStaged = !!a.change;
-      const bStaged = !!b.change;
-      if (aStaged !== bStaged) return aStaged ? -1 : 1;
-      if (a.path === 'index.html') return -1;
-      if (b.path === 'index.html') return 1;
       return a.path.localeCompare(b.path);
     });
   }, [files, proposed, active, workingFiles, liveStream]);
 
   const changedCount = proposed?.changes.length || 0;
+  const rows = useMemo(() => {
+    const result: (Entry & {folder?: boolean; depth:number; match?:string})[] = [];
+    const seen = new Set<string>();
+    const q = query.trim().toLowerCase();
+    for (const entry of entries) {
+      const parts = entry.path.split('/');
+      const source = entry.file?.content ?? entry.change?.new_content ?? '';
+      const index = q ? source.toLowerCase().indexOf(q) : -1;
+      if (q && index < 0 && !entry.path.toLowerCase().includes(q)) continue;
+      let hidden = false;
+      for (let depth=0; !q && depth<parts.length-1; depth++) {
+        const path = parts.slice(0,depth+1).join('/');
+        if (!seen.has(path)) result.push({path,depth,folder:true,working:false});
+        seen.add(path);
+        if (closed.includes(path)) { hidden=true; break; }
+      }
+      if (!hidden) result.push({...entry,depth:q ? 0 : parts.length-1,match:index<0 ? undefined :
+        source.slice(0,index).split('\n').length + ' · ' + source.slice(Math.max(0,index-25),index+60).trim()});
+    }
+    return result;
+  },[entries,query,closed]);
 
   return (
     <View style={{ flex: 1 }} testID="code-files-tab">
@@ -111,6 +130,9 @@ export function CodeFilesTab({
         />
       </View>
 
+      <Input value={query} onChangeText={setQuery} placeholder={t('code.workspace.searchFiles')}
+        accessibilityLabel={t('code.workspace.searchFiles')} leftIcon="search" autoCapitalize="none"
+        containerStyle={{marginHorizontal:14, marginBottom:4}} />
       {proposed && activeChangeset?.requires_approval ? (
         <View style={styles.approvalNote}>
           <Ionicons name="alert-circle-outline" size={15} color={colors.warning} />
@@ -126,7 +148,7 @@ export function CodeFilesTab({
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >
-        {entries.length === 0 ? (
+        {rows.length === 0 ? (
           <EmptyState
             icon="folder-open-outline"
             title={t('code.workspace.noFile')}
@@ -135,14 +157,23 @@ export function CodeFilesTab({
           />
         ) : (
           <View style={{ gap: 6 }}>
-            {entries.map((entry) => {
+            {rows.map((entry) => {
+              const marginLeft = 12 * Math.min(4,entry.depth);
+              if (entry.folder) return (
+                <Pressable key={'dir:'+entry.path} accessibilityRole="button" accessibilityState={{expanded:!closed.includes(entry.path)}}
+                  onPress={()=>setClosed(old=>old.includes(entry.path) ? old.filter(p=>p!==entry.path) : [...old,entry.path])}
+                  style={{marginLeft,flexDirection:'row',gap:8,alignItems:'center',minHeight:44}}>
+                  <Ionicons name={closed.includes(entry.path)?'chevron-forward':'chevron-down'} color={colors.primaryGlow} size={16}/>
+                  <AppText variant="mono" style={{flex:1}}>{entry.path.split('/').pop()}</AppText>
+                </Pressable>
+              );
               const change = entry.change;
               const action = change?.action;
               return (
                 <View
                   key={entry.path}
                   testID={`files-entry-${entry.path}`}
-                  style={[styles.row, entry.working && styles.rowWorking, action === 'delete' && styles.rowDanger]}
+                  style={[styles.row, {marginLeft}, entry.working && styles.rowWorking, action === 'delete' && styles.rowDanger]}
                 >
                   <Pressable
                     accessibilityRole="button"
@@ -167,8 +198,9 @@ export function CodeFilesTab({
                     </View>
                     <View style={{ flex: 1, gap: 3 }}>
                       <AppText variant="mono" color={colors.text} numberOfLines={1} style={{ fontSize: 12 }}>
-                        {entry.path}
+                        {query.trim() ? entry.path : entry.path.split('/').pop()}
                       </AppText>
+                      {entry.match && <AppText variant="mono" numberOfLines={2} style={{fontSize:11}}>{entry.match}</AppText>}
                       <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 5 }}>
                         <AppText variant="mono" color={colors.textSecondary} style={{ fontSize: 9.5 }}>
                           {entry.file ? entry.file.language.toUpperCase() : t('code.agent.fileStaged').toUpperCase()}
@@ -223,6 +255,8 @@ export function CodeFilesTab({
                       color={colors.textSecondary}
                     />
                   </Pressable>
+                  {entry.file && !entry.working && <IconButton icon="pencil-outline" variant="ghost" size={38}
+                    accessibilityLabel={t('code.workspace.move')} onPress={()=>onRename(entry.file!)} />}
                   {entry.file && !entry.working ? (
                     <IconButton
                       testID={`files-delete-${entry.path}`}

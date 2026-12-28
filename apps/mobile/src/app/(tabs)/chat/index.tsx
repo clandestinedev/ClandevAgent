@@ -14,17 +14,9 @@ import { PageHeader } from '@/components/ui/PageHeader';
 import { Screen } from '@/components/ui/Screen';
 import { useModelConfigs } from '@/hooks/useModelConfigs';
 import { useI18n } from '@/i18n';
-import { chatApi, resolveUrl } from '@/lib/api';
+import { chatApi } from '@/lib/api';
 import { describeError } from '@/lib/errors';
-import {
-  DOCUMENT_EXTENSIONS,
-  IMAGE_EXTENSIONS,
-  MAX_UPLOAD_BYTES,
-  isAllowed,
-  uploadPickedFile,
-  type PickedFile,
-} from '@/lib/files';
-import { formatBytes } from '@/lib/format';
+import { useAttachments } from '@/hooks/useAttachments';
 import { useActivity } from '@/store/activity';
 import { useAuth } from '@/store/auth';
 import { setPendingSend } from '@/store/pendingSend';
@@ -38,11 +30,10 @@ export default function NewChatScreen() {
   const router = useRouter();
   const { showToast } = useToast();
   const models = useModelConfigs();
-  const { startTask, finishTask } = useActivity();
+
 
   const [input, setInput] = useState('');
-  const [pending, setPending] = useState<AttachmentRef[]>([]);
-  const [uploading, setUploading] = useState(false);
+  const { pending, setPending, handlePicked, transfer, uploading, remove } = useAttachments();
   const [sending, setSending] = useState(false);
   const sendingRef = useRef(false);
   const [webSearch, setWebSearch] = useState(false);
@@ -67,47 +58,6 @@ export default function NewChatScreen() {
       ? t('chat.welcomeBack', { name: firstName })
       : t('chat.greetingAnonymous');
 
-  const handlePicked = async (files: PickedFile[], kind: 'image' | 'document') => {
-    if (pending.length + files.length > 6) {
-      showToast(t('attachments.limitReached'), 'danger');
-      return;
-    }
-    setUploading(true);
-    setComposerError(null);
-    for (const file of files) {
-      const allowedExts = kind === 'image' ? IMAGE_EXTENSIONS : DOCUMENT_EXTENSIONS;
-      if (!isAllowed(file.name, allowedExts)) {
-        showToast(t('attachments.unsupported'), 'danger');
-        continue;
-      }
-      if (file.size && file.size > MAX_UPLOAD_BYTES) {
-        showToast(t('attachments.tooLarge', { size: formatBytes(MAX_UPLOAD_BYTES) }), 'danger');
-        continue;
-      }
-      const taskId = `upload-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-      startTask({ id: taskId, kind: 'upload', title: file.name, stage: 'working' });
-      try {
-        const stored = await uploadPickedFile(file, 'attachment');
-        setPending((prev) => [
-          ...prev,
-          {
-            file_id: stored.id,
-            original_name: stored.original_name,
-            mime_type: stored.mime_type,
-            size_bytes: stored.size_bytes,
-            kind,
-            content_url: resolveUrl(stored.content_url),
-          },
-        ]);
-        finishTask(taskId, 'done');
-      } catch (err) {
-        finishTask(taskId, 'failed', 'upload_failed');
-        showToast(describeError(err, t, 'attachments.uploadFailed'), 'danger');
-      }
-    }
-    setUploading(false);
-  };
-
   const handleSelectModel = (cfg: AIConfig) => {
     models.select(cfg.id);
     if (webSearch && !cfg.capabilities.includes('web_search')) setWebSearch(false);
@@ -120,6 +70,14 @@ export default function NewChatScreen() {
     if (!models.selectedConfig) {
       setPickerOpen(true);
       setComposerError(t('chat.errorNoConfig'));
+      return;
+    }
+    if (pending.some(p=>p.kind==='image') && !models.selectedConfig?.capabilities.includes('vision')) {
+      setComposerError(t('chat.errorVision'));
+      return;
+    }
+    if (imageMode && pending.length) {
+      setComposerError(t('attachments.generation'));
       return;
     }
     if (!content && pending.length === 0) {
@@ -241,7 +199,8 @@ export default function NewChatScreen() {
           onStop={() => undefined}
           onAttach={() => setAttachOpen(true)}
           onOpenModels={() => setPickerOpen(true)}
-          onRemoveAttachment={(fileId) => setPending((prev) => prev.filter((p) => p.file_id !== fileId))}
+          transfer={transfer}
+          onRemoveAttachment={remove}
           generating={false}
           uploading={uploading || sending}
           pending={pending}

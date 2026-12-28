@@ -18,7 +18,7 @@ export function CodeEditor({ value, onChangeText, language, style, testID }: Cod
   const webRef = useRef<any>(null);
   const readyRef = useRef(false);
   const lastFromEditorRef = useRef<string | null>(null);
-  const html = useMemo(() => buildEditorHtml(), []);
+  const source = useMemo(() => ({html:buildEditorHtml()}), []);
 
   const pushValue = useCallback((nextValue: string, nextLanguage: string) => {
     webRef.current?.postMessage(
@@ -52,7 +52,9 @@ export function CodeEditor({ value, onChangeText, language, style, testID }: Cod
     <View style={[styles.wrap, style]} testID={testID}>
       <WebViewAny
         ref={webRef}
-        source={{ html }}
+        source={source}
+        allowFileAccess={false}
+        allowUniversalAccessFromFileURLs={false}
         originWhitelist={['*']}
         javaScriptEnabled
         domStorageEnabled={false}

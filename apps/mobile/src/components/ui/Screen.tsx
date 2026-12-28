@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { createContext, useCallback, useEffect, useRef } from 'react';
 import {
   KeyboardAvoidingView,
-  Platform,
+  Keyboard,
+  TextInput,
   ScrollView,
   StyleSheet,
   View,
@@ -44,6 +45,49 @@ export function Screen({
   );
 }
 
+type Field = React.ComponentRef<typeof TextInput>;
+export const FormFocus = createContext<((input: Field | null) => void) | null>(null);
+
+export function FormScroll({ children, ...props }: React.ComponentProps<typeof ScrollView>) {
+  const ref = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const focused = useRef<Field | null>(null);
+  const offset = useRef(0);
+  const frame = useRef<number | undefined>(undefined);
+  const reveal = useCallback(() => {
+    if (frame.current !== undefined) cancelAnimationFrame(frame.current);
+    frame.current = requestAnimationFrame(() => {
+      const field = focused.current;
+      if (!field) return;
+      ref.current?.measureInWindow((_, top, _width, height) => {
+        field.measureInWindow?.((_, y, _w, h) => {
+          if (focused.current !== field || !h || !height) return;
+          const gap = Math.min(92, Math.max(12, height - h - 32));
+          const delta = y < top + 20 ? y - top - 20 : Math.max(0, y + h + gap - top - height);
+          if (delta) ref.current?.scrollTo({ y: Math.max(0, offset.current + delta), animated: true });
+        });
+      });
+    });
+  }, []);
+  useEffect(() => {
+    const sub = Keyboard.addListener('keyboardDidShow', reveal);
+    return () => {
+      sub.remove();
+      if (frame.current !== undefined) cancelAnimationFrame(frame.current);
+    };
+  }, [reveal]);
+  const focus = useCallback((input: Field | null) => {
+    focused.current = input;
+    if (input) reveal();
+  }, [reveal]);
+  return (
+    <ScrollView {...props} ref={ref} scrollEventThrottle={16}
+      onScroll={event => { offset.current = event.nativeEvent.contentOffset.y; props.onScroll?.(event); }}
+      onLayout={event => { props.onLayout?.(event); reveal(); }}>
+      <FormFocus.Provider value={focus}>{children}</FormFocus.Provider>
+    </ScrollView>
+  );
+}
+
 export function ScreenScroll({
   children,
   contentContainerStyle,
@@ -61,7 +105,7 @@ export function ScreenScroll({
 }) {
   const insets = useSafeAreaInsets();
   const scroll = (
-    <ScrollView
+    <FormScroll
       testID={testID}
       style={styles.root}
       contentContainerStyle={[styles.scrollContent, contentContainerStyle]}
@@ -72,7 +116,7 @@ export function ScreenScroll({
     >
       <View
         style={[
-          styles.column,
+          styles.column, { flex: 0, flexGrow: 1, flexShrink: 0 },
           {
             paddingTop: topInset ? insets.top : 0,
             paddingBottom: bottomInset ? insets.bottom : 0,
@@ -81,9 +125,8 @@ export function ScreenScroll({
       >
         {children}
       </View>
-    </ScrollView>
+    </FormScroll>
   );
-  if (Platform.OS !== 'ios') return scroll;
   return (
     <KeyboardAvoidingView style={styles.root} behavior="padding" keyboardVerticalOffset={0}>
       {scroll}

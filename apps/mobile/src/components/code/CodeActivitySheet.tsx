@@ -1,4 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
+import * as Clipboard from 'expo-clipboard';
+import { useToast } from '@/store/toast';
+import { describeCode } from '@/lib/errors';
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 
@@ -214,6 +217,21 @@ export function CodeActivitySheet({
 }) {
   const { t } = useI18n();
   const [showLogs, setShowLogs] = useState(false);
+  const { showToast } = useToast();
+  const copyDiagnostics = async () => {
+    if (!run) return;
+    // Only copy protocol metadata. Legacy logs may contain source or provider text.
+    const { id, correlation_id, status, iterations, duration_ms, logs } = run;
+    const safeCode = (value?: string | null) => value && /^[a-z_]{1,50}$/.test(value) ? value : undefined;
+    try {
+      await Clipboard.setStringAsync(JSON.stringify({ id, correlation_id, status, iterations, duration_ms,
+        error: safeCode(run.error),
+        events: logs.map(entry => ({ time:entry.ts, stage:safeCode(entry.scope), level:entry.level,
+          provider:safeCode(entry.provider), code:safeCode(entry.code), status:entry.http_status, ms:entry.duration_ms })),
+      }, null, 2));
+      showToast(t('common.copied'), 'success');
+    } catch { showToast(t('errors.generic'), 'danger'); }
+  };
 
   useEffect(() => {
     if (!visible) setShowLogs(false);
@@ -285,6 +303,11 @@ export function CodeActivitySheet({
               </AppText>
             ) : null}
             {active ? <Shimmer height={3} style={{ marginTop: 11 }} /> : null}
+            {run.status === 'failed' && run.error ? (
+              <AppText variant="small" color={colors.danger} selectable>
+                {describeCode(run.error,t,'code.agent.viewLogs')} ({run.error})
+              </AppText>
+            ) : null}
             {run.status === 'waiting_approval' ? (
               <View style={styles.infoRow}>
                 <Ionicons name="information-circle-outline" size={14} color={colors.primaryGlow} />
@@ -368,7 +391,7 @@ export function CodeActivitySheet({
             ) : null}
             <Button
               testID="code-activity-logs"
-              label={showLogs ? t('code.agent.hideLogs') : t('code.agent.viewLogs')}
+              label={showLogs ? t('code.agent.hideLogs') : t('code.agent.viewLogs') + ' (' + run.logs.length + ')'}
               icon="document-text-outline"
               variant="secondary"
               size="sm"
@@ -468,6 +491,9 @@ export function CodeActivitySheet({
           {/* Logs */}
           {showLogs ? (
             <View testID="code-activity-log-list">
+              <AppText variant="mono" selectable style={{ fontSize: 11 }}>ID {run.id}</AppText>
+              {run.correlation_id && <AppText variant="mono" selectable style={{ fontSize: 11 }}>Trace {run.correlation_id}</AppText>}
+              <Button label={t('code.agent.copyDiagnostics')} onPress={copyDiagnostics} icon="copy-outline" variant="secondary" />
               <AppText variant="eyebrow" color={colors.textSecondary} style={{ marginBottom: 5 }}>
                 {t('code.agent.logsTitle').toUpperCase()}
               </AppText>
@@ -507,15 +533,6 @@ export function CodeActivitySheet({
             </View>
           ) : null}
 
-          <Pressable
-            onPress={() => setShowLogs((v) => !v)}
-            style={{ flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', paddingVertical: 2 }}
-          >
-            <Ionicons name={showLogs ? 'chevron-up' : 'document-text-outline'} size={13} color={colors.textSecondary} />
-            <AppText variant="small" color={colors.textSecondary} style={{ fontSize: 12 }}>
-              {showLogs ? t('code.agent.hideLogs') : `${t('code.agent.logsTitle')} (${run.logs.length})`}
-            </AppText>
-          </Pressable>
         </View>
       )}
     </BottomSheet>

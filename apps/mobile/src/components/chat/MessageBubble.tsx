@@ -389,7 +389,8 @@ const styles = StyleSheet.create({
     borderColor: colors.borderSoft,
   },
   assistantBody: {
-    paddingLeft: 34,
+    minWidth: 0,
+    maxWidth: '100%',
   },
   streamBox: {
     backgroundColor: colors.surface,

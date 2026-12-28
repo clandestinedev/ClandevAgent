@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Pressable, StyleSheet, View, type TextInput } from 'react-native';
 
 import { AppText } from '@/components/ui/AppText';
 import { Button } from '@/components/ui/Button';
@@ -24,6 +24,9 @@ export default function LoginScreen() {
   const [codeStep, setCodeStep] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmation, setConfirmation] = useState('');
+  const passwordInput = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const confirmInput = useRef<React.ComponentRef<typeof TextInput>>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
@@ -45,6 +48,8 @@ export default function LoginScreen() {
     setError(null);
     setCooldown(0);
     setShowPassword(false);
+    setPassword('');
+    setConfirmation('');
   };
 
   const cleanEmail = () => email.trim().toLowerCase();
@@ -66,6 +71,11 @@ export default function LoginScreen() {
     if (mode === 'register') {
       if (password.length < 8 || password.length > 128 || !/[A-Za-z]/.test(password) || !/\d/.test(password)) {
         setError(t('login.weakPassword'));
+        return false;
+      }
+      if (password !== confirmation) {
+        setError(t('login.passwordMismatch'));
+        confirmInput.current?.focus();
         return false;
       }
     }
@@ -192,6 +202,8 @@ export default function LoginScreen() {
       autoComplete="email"
       textContentType="emailAddress"
       keyboardType="email-address"
+      returnKeyType={mode === 'otp' ? 'done' : 'next'}
+      onSubmitEditing={() => mode === 'otp' ? void handleRequestCode() : passwordInput.current?.focus()}
       editable={!busy}
     />
   );
@@ -199,6 +211,7 @@ export default function LoginScreen() {
   const renderPasswordField = () => (
     <Input
       testID={mode === 'register' ? 'register-password-input' : 'login-password-input'}
+      ref={passwordInput}
       label={t('login.passwordLabel')}
       leftIcon="lock-closed-outline"
       placeholder={t('login.passwordPlaceholder')}
@@ -212,9 +225,9 @@ export default function LoginScreen() {
       autoCorrect={false}
       autoComplete={mode === 'register' ? 'new-password' : 'password'}
       textContentType={mode === 'register' ? 'newPassword' : 'password'}
-      returnKeyType="done"
+      returnKeyType={mode === 'register' ? 'next' : 'done'}
       onSubmitEditing={() => {
-        if (mode === 'register') void handleRequestCode();
+        if (mode === 'register') confirmInput.current?.focus();
         else void handlePasswordLogin();
       }}
       editable={!busy}
@@ -402,6 +415,22 @@ export default function LoginScreen() {
             <>
               {renderEmailField()}
               {renderPasswordField()}
+              <Input
+                ref={confirmInput}
+                testID="register-confirm-password-input"
+                label={t('login.confirmPassword')}
+                leftIcon="lock-closed-outline"
+                value={confirmation}
+                autoCapitalize="none"
+                autoComplete="new-password"
+                secureTextEntry={!showPassword}
+                autoCorrect={false}
+                editable={!busy}
+                error={error === t('login.passwordMismatch') ? error : null}
+                onChangeText={text => { setConfirmation(text); setError(null); }}
+                returnKeyType="done"
+                onSubmitEditing={() => void handleRequestCode()}
+              />
               <Button
                 testID="register-request-code-button"
                 label={busy ? t('login.sendingCode') : t('login.registerCta')}

@@ -7,6 +7,13 @@ import { after, before, test } from 'node:test';
 import { strFromU8, unzipSync } from 'fflate/browser';
 import { Miniflare, convertV4MiniflareOptions, FormData, Response } from 'miniflare';
 
+if (process.env.CLANDEV_WEB_TEST) {
+  test('mobile web registration, workspace, creation and preview', {timeout:90000}, async()=>{
+    const {exercise}=await import(process.env.CLANDEV_WEB_TEST);
+    await exercise({codes,dispatch:(url,options)=>mf.dispatchFetch(url,options)});
+  });
+}
+
 const config = JSON.parse(readFileSync('wrangler.jsonc', 'utf8'));
 const directory = mkdtempSync(join(tmpdir(), 'clandev-worker-'));
 const codes = new Map();
@@ -26,6 +33,7 @@ async function outbound(req) {
   if (url.hostname === 'model.test' && ai) {
     const { messages, stream } = await req.json();
     const content = await ai(messages);
+    if (content instanceof Response) return content;
     if (!stream) return Response.json({ choices: [{ message: { content } }] });
     const chunks = [content.slice(0, 4), content.slice(4)];
     return new Response(chunks.map(text =>
@@ -284,7 +292,7 @@ test('custom model supports chat fallback and keeps the API key out of responses
 
 test('failed validation stops after three iterations without committing an edit', { timeout: 15000 }, async () => {
   ai = messages => messages[0].content.includes('Plan up to')
-    ? JSON.stringify({ operations: [{ action: 'create', path: 'broken.js' }] })
+    ? JSON.stringify({ operations: [{ action: messages[1].content.includes('broken.js') ? 'update' : 'create', path: 'broken.js' }] })
     : 'const = ;';
   const { path, root } = await startRun('Test validation');
   const events = await readEvents(await send(path + '/events'));
@@ -332,4 +340,116 @@ test('chat history and project files survive logout and signing back in', async 
   const fresh = await request('/auth/login', 'POST', { email, password: 'testonly123' });
   assert.deepEqual(await request(path, 'GET', undefined, 200, fresh.access_token), files);
   assert.equal((await request('/chats', 'GET', undefined, 200, fresh.access_token))[0].id, chat.id);
+});
+
+test('template registry creates real files and retries creation without duplicating projects', async () => {
+  const list = await request('/code/templates');
+  assert.equal(new Set(list.map(item=>item.id)).size,48);
+  for (const item of list) {
+    const input = {name:'Demo '+item.name,template:item.id,request_id:'template-'+item.id};
+    const project = await request('/code/projects','POST',input,201);
+    const root = '/code/projects/'+project.id;
+    const files = await request(root+'/files');
+    assert.deepEqual(files.map(f=>f.path).sort(),item.paths.sort());
+    assert.ok(files.find(f=>f.path===item.entry)?.content.trim());
+    for (const f of files.filter(f=>f.path.endsWith('.json'))) JSON.parse(f.content);
+    if (item.id==='react') {
+      assert.equal((await request('/code/projects','POST',input,201)).id,project.id);
+      const file = files.find(f=>f.path==='src/main.jsx');
+      const path = root+'/files/'+file.id;
+      const move = {expected_revision:file.revision,content:file.content,path:'src/App.jsx'};
+      const saved = await request(path,'PUT',move);
+      assert.equal(saved.path,move.path);
+      await request(path,'PUT',move,409);
+      await request(path+'?expected_revision='+file.revision,'DELETE',undefined,409);
+      await request(root+'/files','POST',{path:'secrets.json',content:'{}'},201);
+      const zip = await request(root+'/export','POST');
+      const data = unzipSync(new Uint8Array(await (await mf.dispatchFetch(origin+zip.content_url)).arrayBuffer()));
+      assert.equal(strFromU8(data[move.path]),file.content);
+      assert.ok(data['package.json']);
+      assert.ok(!data['secrets.json']);
+    }
+    await request(root,'DELETE',undefined,204);
+  }
+});
+
+test('agent logs safe HTTP errors, bounds rate-limit retries, never persists provider body',async()=>{
+  let count=0;
+  ai=()=>{ count++; return new Response('private error body',{status:429}); };
+  const {path}=await startRun('test limit','blank');
+  const events=await readEvents(await send(path+'/events'));
+  const run=await request(path);
+  assert.equal(count,2);
+  assert.equal(run.error,'provider_rate_limited');
+  assert.ok(run.recoverable);
+  assert.ok(run.logs.some(log=>log.http_status===429 && log.scope==='planning'));
+  assert.ok(run.correlation_id);
+  assert.ok(!JSON.stringify(events).includes('private error body'));
+});
+
+test('invalid JSON retries, then exact patches and a nested file support individual and full rollback',async()=>{
+  let calls=0;
+  ai=()=>++calls===1?'invalid plan':JSON.stringify({summary:'Two edits',operations:[
+    {action:'patch',path:'README.md',find:'# Task',replace:'# Changed'},
+    {action:'create',path:'lib/app.js',content:'const ready = true;'},
+  ]});
+  const {path,root}=await startRun('Edit two files','blank');
+  await readEvents(await send(path+'/events'));
+  const run=await request(path);
+  assert.equal(run.status,'waiting_approval');
+  assert.equal(calls,2);
+  assert.ok(run.logs.some(entry=>entry.message.includes('invalid_json')));
+  const url='/code/changesets/'+run.changeset_id;
+  const set=await request(url+'/apply','POST',{});
+  const id=set.changes.find(ch=>ch.path==='lib/app.js').id;
+  const partial=await request(url+'/undo','POST',{change_id:id});
+  assert.equal(partial.status,'applied');
+  assert.equal((await request(root+'/files')).length,1);
+  assert.match((await request(root+'/files'))[0].content,/^# Changed/);
+  await request(url+'/undo','POST',{});
+  assert.match((await request(root+'/files'))[0].content,/^# Task/);
+});
+
+test('invalid operations and paths fail closed with no file changes',async()=>{
+  for (const operation of [{action:'delete',path:'../other'},{action:'shell',path:'test'}]) {
+    ai=()=>JSON.stringify({operations:[operation]});
+    const {path,root}=await startRun('Reject invalid operation','blank');
+    await readEvents(await send(path+'/events'));
+    const run=await request(path);
+    assert.equal(run.status,'failed');
+    assert.ok(run.logs.length && run.error);
+    assert.equal((await request(root+'/files')).length,1);
+    assert.equal((await request(root+'/changesets')).length,0);
+  }
+});
+
+test('vision gate, image signature, multipart documents, inference payload, history, and attachment ownership',async()=>{
+  const url='/files?kind=attachment';
+  async function upload(name,bytes,status=201){
+    const form=new FormData();
+    form.append('file',new File([bytes],name));
+    return request(url,'POST',form,status);
+  }
+  await upload('photo.png','bad signature',400);
+  const bytes=readFileSync('../../apps/mobile/assets/brand/clandev-mark.png');
+  const image=await upload('photo.png',bytes);
+  const doc=await upload('note.txt','document content');
+  const other=await register('files@example.test');
+  await request('/files/'+image.id,'GET',undefined,404,other.access_token);
+  const chat=await request('/chats','POST',{},201);
+  const path='/chats/'+chat.id+'/messages';
+  const input={content:'read',config_id:modelId,attachment_ids:[image.id,doc.id]};
+  assert.equal((await request(path,'POST',input,400)).code,'vision_not_supported');
+  const vision=await request('/ai-configs','POST',{name:'Vision',provider:'openai_compatible',
+    model_id:'fixture',base_url:'https://model.test/v1',api_key:'fixture-key',capabilities:['vision']},201);
+  input.config_id=vision.id;
+  let payload;
+  ai=messages=>{ payload=messages; return 'fixture'; };
+  await readEvents(await send(path,'POST',input));
+  const content=payload.at(-1).content;
+  assert.match(content[0].text,/document content/);
+  assert.equal(content[1].image_url.url,'data:image/png;base64,'+bytes.toString('base64'));
+  await request('/files/'+image.id,'DELETE',undefined,409);
+  await readEvents(await send(path,'POST',{...input,attachment_ids:[]}));
+  assert.deepEqual(payload[1].content,content);
 });

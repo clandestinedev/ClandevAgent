@@ -44,7 +44,7 @@ export function CodePreviewTab({
     <View style={{ flex: 1 }} testID="code-preview-tab">
       <View style={styles.toolbar}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, flex: 1 }}>
-          <Badge label={projectName} tone="primary" icon="globe-outline" />
+          <AppText numberOfLines={1} style={{flex:1,color:colors.primaryGlow}}>{projectName}</AppText>
           <AppText variant="small" color={colors.textSecondary} numberOfLines={1} style={{ flex: 1, fontSize: 12 }}>
             {t('code.preview.subtitle')}
           </AppText>

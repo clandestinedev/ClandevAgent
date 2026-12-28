@@ -17,6 +17,7 @@ export function PreviewFrame({ html, title, reloadKey, style }: PreviewFrameProp
         title={title}
         srcDoc={html}
         sandbox="allow-scripts"
+        referrerPolicy="no-referrer"
         style={{ border: 'none', width: '100%', height: '100%', backgroundColor: '#0b0b0f', display: 'block' }}
       />
     </View>

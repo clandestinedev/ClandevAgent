@@ -398,11 +398,13 @@ class DropDocExportIn(BaseModel):
 class CodeProjectCreateIn(BaseModel):
     name: str = Field(min_length=1, max_length=160)
     description: str = Field(default="", max_length=2000)
-    template: Literal["blank", "web", "python"] = "blank"
+    template: str = Field(default="blank", min_length=1, max_length=64)
 
     @field_validator("name")
     @classmethod
     def strip_name(cls, value: str) -> str:
+        if not value.strip() or not value.isprintable():
+            raise ValueError("Invalid project name")
         return value.strip()
 
 
@@ -422,6 +424,8 @@ class ProjectFileCreateIn(BaseModel):
 
 class ProjectFileUpdateIn(BaseModel):
     content: str = Field(max_length=500_000)
+    expected_revision: datetime | None = None
+    path: str | None = Field(default=None, min_length=1, max_length=300)
 
 
 class ProjectFileOut(ORMModel):
@@ -500,6 +504,7 @@ AgentActivityCode = Literal[
 
 
 class CodeAgentRunCreateIn(BaseModel):
+    max_iterations: int | None = Field(default=None, ge=1, le=5)
     prompt: str = Field(min_length=1, max_length=4000)
     model_config_id: uuid.UUID
 

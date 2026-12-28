@@ -36,7 +36,10 @@ function prompt(c,msg,model) {
       total+=f.size_bytes;
       if (total>12*1024*1024) fail(413,'file_too_large');
       images.push({mimeType:f.mime_type,data:Buffer.from(readFile(c.store,f)).toString('base64')});
-    } else content+='\n\n'+f.original_name+':\n'+f.text.slice(0,30000);
+    } else {
+      if (!f.text.trim()) fail(400,'empty_source_text');
+      content+='\n\n'+f.original_name+':\n'+f.text.slice(0,30000);
+    }
   }
   return {role:'user',content:content.slice(0,80000),images};
 }
@@ -61,9 +64,24 @@ async function generate(c,chat,regenerate,data) {
   if (options.web_search && options.generate_image) fail(400,'conflicting_tools');
   if (options.web_search && !c.env.TAVILY_API_KEY) fail(400,'web_search_unavailable');
   if (options.generate_image && !user.content) fail(400,'image_prompt_required');
+  if (options.generate_image && user.attachments.length) fail(400,'conflicting_tools');
   if (options.generate_image && !model.capabilities.includes('image_generation')) fail(400,'image_generation_not_supported');
   const request=prompt(c,user,model);
-  const messages=history.filter(m=>m.status==='complete').slice(-20).map(m=>({role:m.role,content:m.content.slice(-6000)}));
+  let remaining=12*1024*1024-request.images.reduce((n,x)=>n+Math.ceil(x.data.length*0.75),0);
+  const messages=history.filter(m=>m.status==='complete').slice(-20).reverse().map(m=>{
+    const item={role:m.role,content:m.content.slice(-6000),images:[]};
+    if (m.role!=='user') return item;
+    for (const id of m.attachments) {
+      const f=c.store.get('file',id,false);
+      if (!f) continue;
+      if (f.text) item.content+='\n\n'+f.original_name+':\n'+f.text.slice(0,1500);
+      else if (model.capabilities.includes('vision') && f.size_bytes<=remaining && f.mime_type.startsWith('image/')) {
+        remaining-=f.size_bytes;
+        item.images.push({mimeType:f.mime_type,data:Buffer.from(readFile(c.store,f)).toString('base64')});
+      } else item.content+='\n[Earlier attachment omitted]';
+    }
+    return item;
+  }).reverse();
   const ctrl=new AbortController();
   if (Array.from(c.active.values()).some(item=>item.chat===chat.id)) fail(409,'generation_in_progress');
   if (!regenerate) save(c,chat.id,user);

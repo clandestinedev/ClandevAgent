@@ -13,8 +13,13 @@ export function buildEditorHtml(): string {
   :root { color-scheme: dark; }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { margin: 0; padding: 0; height: 100%; background: #101017; overflow: hidden; }
-  body { font-family: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace; }
-  #editor { display: flex; height: 100%; width: 100%; overflow: hidden; background: #101017; }
+  body { font-family: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace; display:flex; flex-direction:column; }
+  #editor { display: flex; flex:1; min-height:0; width: 100%; overflow: hidden; background: #101017; }
+  nav, #search:not([hidden]) {display:flex;align-items:center;gap:4px;padding:0 4px;background:#16161e;overflow-x:auto;flex:none}
+  nav button, #search button, #search input {border:none;padding:6px;min-width:44px;min-height:44px;background:#16161e;color:#d7c6ff;font-size:13px}
+  #search input {flex:1;min-width:68px;background:#20202b;color:#fff}
+  button:disabled {opacity:.45}
+  output {font-size:12px;color:#b49aff}
   #gutter { width: 40px; flex: 0 0 40px; overflow: hidden; background: #0d0d13; border-right: 1px solid #23232f; position: relative; }
   #gutter-inner { padding: 12px 8px 12px 0; text-align: right; color: #55556a; font-size: 11.5px; line-height: 19px; will-change: transform; user-select: none; }
   #gutter-inner .active { color: #b49aff; }
@@ -75,6 +80,17 @@ export function buildEditorHtml(): string {
 </style>
 </head>
 <body>
+<nav>
+  <button id="undo" aria-label="Undo">↶</button><button id="redo" aria-label="Redo">↷</button>
+  <button id="indent" aria-label="Indent">Tab</button>
+  <button id="find" aria-expanded="false">Find</button>
+  <output id="result"></output>
+</nav>
+<div id="search" hidden>
+  <input id="needle" placeholder="Find" aria-label="Find text">
+  <input id="replacement" placeholder="Replace" aria-label="Replacement">
+  <button id="next">Next</button><button id="replace">Replace</button>
+</div>
 <div id="editor">
   <div id="gutter"><div id="gutter-inner">1</div></div>
   <div id="code-wrap">
@@ -90,7 +106,8 @@ export function buildEditorHtml(): string {
   var gutterInner = document.getElementById('gutter-inner');
   var language = 'text';
   var lastValue = '';
-  var syncing = false;
+  var past = [], future = [];
+  function el(id) { return document.getElementById(id); }
 
   function esc(s) {
     return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -175,6 +192,7 @@ export function buildEditorHtml(): string {
 
   var regexCache = {};
   function highlightCode(raw) {
+    if (raw.length > 80000) return esc(raw);
     if (!regexCache[language]) regexCache[language] = compile(language) || false;
     var re = regexCache[language];
     if (!re) return esc(raw) || ' ';
@@ -208,19 +226,28 @@ export function buildEditorHtml(): string {
   }
 
   function render() {
+    el('undo').disabled=!past.length;
+    el('redo').disabled=!future.length;
     var value = input.value;
     codeEl.innerHTML = highlightCode(value) + '\\n';
     var lineCount = Math.max(1, value.split('\\n').length);
     var currentLine = value.slice(0, input.selectionStart || 0).split('\\n').length;
     var nums = '';
-    for (var i = 1; i <= lineCount; i++) {
+    for (var i = 1; i <= Math.min(10000,lineCount); i++) {
       nums += '<div' + (i === currentLine ? ' class="active"' : '') + '>' + i + '</div>';
     }
     gutterInner.innerHTML = nums;
     syncScroll();
   }
 
-  function notifyChange() {
+  function notifyChange(skipHistory) {
+    if (input.value===lastValue) { render(); return; }
+    if (skipHistory!==true) {
+      past.push(lastValue);
+      if (past.length > Math.min(80,Math.max(3,Math.floor(2000000/Math.max(1,input.value.length))))) past.shift();
+      future=[];
+    }
+    lastValue=input.value;
     render();
     if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
       window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'change', value: input.value }));
@@ -232,17 +259,76 @@ export function buildEditorHtml(): string {
   function setValue(value, lang) {
     if (typeof value !== 'string') value = '';
     if (lang) language = lang;
+    if (value===input.value && value===lastValue) { render(); return; }
+    past=[]; future=[];
     input.value = value;
     lastValue = value;
     regexCache = {};
     render();
   }
 
+  function restore(from,to) {
+    if(!from.length) return;
+    to.push(input.value);
+    input.value=from.pop();
+    notifyChange(true);
+    input.focus();
+  }
+  function insert(text) {
+    input.setRangeText(text,input.selectionStart,input.selectionEnd,'end');
+    input.focus();
+    notifyChange();
+  }
+  function indentLine(){
+    var prefix=input.value.slice(0,input.selectionStart).split('\\n').pop();
+    var spaces=prefix.match(/^[ \\t]*/)[0];
+    insert('\\n'+spaces+(/[:{[(]\\s*$/.test(prefix)?'  ':''));
+  }
+  function find(){
+    var q=el('needle').value;
+    if (!q) return;
+    var index=input.value.indexOf(q,input.selectionEnd);
+    if(index<0) index=input.value.indexOf(q);
+    el('result').textContent=index<0?'No match':(input.value.split(q).length-1)+' found';
+    if(index<0) return;
+    input.focus();
+    input.setSelectionRange(index,index+q.length);
+    input.scrollTop=Math.max(0,(input.value.slice(0,index).split('\\n').length-3)*19);
+    render();
+  }
+  el('undo').onclick=function(){restore(past,future)};
+  el('redo').onclick=function(){restore(future,past)};
+  el('indent').onclick=function(){insert('  ')};
+  el('find').onclick=function(){
+    var search=el('search');
+    search.hidden=!search.hidden;
+    this.setAttribute('aria-expanded',String(!search.hidden));
+    if(!search.hidden) el('needle').focus();
+    else { el('result').textContent=''; input.focus(); }
+  };
+  el('next').onclick=find;
+  el('needle').onkeydown=function(event){if(event.key==='Enter') find()};
+  el('replace').onclick=function(){
+    if(el('needle').value && input.value.slice(input.selectionStart,input.selectionEnd)===el('needle').value)
+      insert(el('replacement').value);
+    find();
+  };
   input.addEventListener('input', notifyChange);
+  input.addEventListener('beforeinput',function(e){
+    if(e.inputType==='insertLineBreak' && e.cancelable && !e.isComposing){e.preventDefault();indentLine()}
+  });
   input.addEventListener('scroll', syncScroll, { passive: true });
   input.addEventListener('click', render);
-  input.addEventListener('keyup', render);
+  input.addEventListener('keyup', function(e){if(e.key.startsWith('Arrow')) render()});
   input.addEventListener('keydown', function (e) {
+    if (e.isComposing) return;
+    if ((e.ctrlKey || e.metaKey) && ['z','y','f'].includes(e.key.toLowerCase())) {
+      e.preventDefault();
+      if(e.key.toLowerCase()==='f') el('find').click();
+      else if(e.shiftKey || e.key.toLowerCase()==='y') restore(future,past);
+      else restore(past,future);
+      return;
+    }
     if (e.key === 'Tab') {
       e.preventDefault();
       var start = input.selectionStart;
@@ -258,7 +344,8 @@ export function buildEditorHtml(): string {
     }
   });
   window.addEventListener('resize', render);
-  window.addEventListener('message', function (event) {
+  function receive(event) {
+    if (window.parent!==window && event.source!==window.parent) return;
     var data = event.data;
     if (typeof data === 'string') {
       try { data = JSON.parse(data); } catch (e) { return; }
@@ -266,7 +353,9 @@ export function buildEditorHtml(): string {
     if (data && data.type === 'clandev-editor-set') {
       setValue(data.value, data.language);
     }
-  });
+  }
+  window.addEventListener('message',receive);
+  document.addEventListener('message',receive);
   setValue('', 'text');
   if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
     window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'ready' }));

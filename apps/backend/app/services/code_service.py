@@ -10,6 +10,7 @@ import shutil
 import tempfile
 import time
 import zipfile
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
@@ -19,6 +20,10 @@ from app.core.errors import AppError
 logger = logging.getLogger(__name__)
 
 EXT_LANGUAGE = {
+    "c": "c", "h": "c", "cpp": "cpp", "hpp": "cpp", "cs": "csharp", "java": "java", "kt": "kotlin",
+    "swift": "swift", "go": "go", "rs": "rust", "rb": "ruby", "php": "php", "dart": "dart", "lua": "lua",
+    "zig": "zig", "ex": "elixir", "exs": "elixir", "ps1": "powershell", "vue": "vue", "svelte": "svelte",
+    "xml": "xml", "toml": "toml", "astro": "astro", "csproj": "xml",
     "js": "javascript",
     "jsx": "javascript",
     "mjs": "javascript",
@@ -72,134 +77,15 @@ def normalize_project_path(raw: str) -> str:
     return normalized
 
 
-WEB_INDEX = """<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Clandev Web Starter</title>
-    <link rel="stylesheet" href="styles.css" />
-  </head>
-  <body>
-    <main class="page">
-      <span class="eyebrow">CLANDEVAGENT · WEB STARTER</span>
-      <h1>Build something<br /><em>worth previewing.</em></h1>
-      <p class="lede">
-        This starter is live. Edit the files or ask the AI assistant to change it —
-        the preview updates from your project files.
-      </p>
-      <div class="actions">
-        <button id="cta">Count a click</button>
-        <span id="count" class="count">0 clicks</span>
-      </div>
-    </main>
-    <script src="app.js"></script>
-  </body>
-</html>
-"""
-
-WEB_STYLES = """:root {
-  color-scheme: dark;
-  --bg: #0b0b0f;
-  --surface: #16161e;
-  --primary: #8b5cf6;
-  --glow: #b49aff;
-  --text: #f5f3ff;
-  --muted: #a5a1b5;
-  --border: #30303d;
-}
-
-* { box-sizing: border-box; }
-
-body {
-  margin: 0;
-  min-height: 100vh;
-  display: grid;
-  place-items: center;
-  padding: 32px 22px;
-  background:
-    radial-gradient(circle at 80% 10%, rgba(139, 92, 246, 0.22), transparent 42%),
-    var(--bg);
-  color: var(--text);
-  font-family: Inter, system-ui, -apple-system, sans-serif;
-}
-
-.page {
-  width: min(100%, 560px);
-  padding: 34px 28px;
-  border: 1px solid var(--border);
-  border-radius: 28px;
-  background: rgba(22, 22, 30, 0.92);
-}
-
-.eyebrow {
-  color: var(--glow);
-  font-family: ui-monospace, monospace;
-  font-size: 11px;
-  letter-spacing: 0.16em;
-}
-
-h1 {
-  margin: 18px 0 0;
-  font-size: clamp(34px, 8vw, 52px);
-  line-height: 1.02;
-  letter-spacing: -0.04em;
-}
-
-h1 em { color: var(--glow); font-style: normal; }
-
-.lede {
-  margin: 18px 0 26px;
-  color: var(--muted);
-  line-height: 1.6;
-  font-size: 15px;
-}
-
-.actions { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
-
-button {
-  border: 0;
-  border-radius: 14px;
-  padding: 13px 18px;
-  background: var(--primary);
-  color: white;
-  font: inherit;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-button:active { transform: scale(0.98); }
-.count { color: var(--muted); font-size: 14px; }
-"""
-
-WEB_APP_JS = """const button = document.getElementById('cta');
-const count = document.getElementById('count');
-let clicks = 0;
-
-button.addEventListener('click', () => {
-  clicks += 1;
-  count.textContent = clicks === 1 ? '1 click' : `${clicks} clicks`;
-});
-"""
+TEMPLATES = json.loads((Path(__file__).resolve().parents[4] / "deploy/cloudflare/src/templates.json").read_text(encoding="utf-8"))
 
 
 def starter_files(name: str, description: str, template: str) -> list[tuple[str, str]]:
-    readme = f"# {name}\n\n{description or 'Created in ClandevAgent Code.'}\n"
-    if template == "web":
-        return [("index.html", WEB_INDEX), ("styles.css", WEB_STYLES), ("app.js", WEB_APP_JS), ("README.md", readme)]
-    if template == "python":
-        main_py = f'''"""{name} — Python starter for ClandevAgent Code."""
-
-
-def main() -> None:
-    print("Hello from {name}!")
-
-
-if __name__ == "__main__":
-    main()
-'''
-        return [("main.py", main_py), ("README.md", readme + "\nRun `main.py` from the Run button when the sandboxed runtime is enabled.\n")]
-    return [("README.md", readme + "\nStart building by adding a file or asking the AI assistant.\n")]
+    spec = next((item for item in TEMPLATES if item["id"] == template), None)
+    if not spec:
+        raise AppError(422, "validation_error", "Unknown template.")
+    readme = f"# {name}\n\n{description or spec['description']}\n\n{spec['build']}\n"
+    return [("README.md", readme), *spec["files"].items()]
 
 
 def parse_completion_json(text: str) -> dict[str, Any]:
@@ -220,6 +106,11 @@ def build_zip(files: list[tuple[str, str]]) -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         for path, content in sorted(files):
+            path = normalize_project_path(path)
+            if re.search(r"(?i)(^|/)(node_modules|dist|build|__pycache__|credentials(\.\w+)?|secrets?(\.\w+)?|id_rsa|id_ed25519)(/|$)|\.(pem|key|pfx|p12|jks|keystore|tmp|log|pyc)$", path):
+                continue
+            if re.search(r"""(?i)-----BEGIN [\w ]*PRIVATE KEY-----|\b(sk-[\w-]{20,}|AKIA[A-Z0-9]{16}|ghp_\w{30,})|(?:api[_-]?key|password|access[_-]?token|secret)\s*["']?\s*[:=]\s*["'][^"'\r\n]{8,}["']""", content):
+                continue
             info = zipfile.ZipInfo(path)
             info.compress_type = zipfile.ZIP_DEFLATED
             info.external_attr = 0o644 << 16

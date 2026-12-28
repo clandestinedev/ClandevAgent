@@ -6,7 +6,6 @@ import {
   KeyboardAvoidingView,
   Modal,
   Pressable,
-  ScrollView,
   StyleSheet,
   View,
   useWindowDimensions,
@@ -18,6 +17,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, layout, radii, shadows } from '@/theme';
 
 import { AppText } from './AppText';
+import { FormScroll } from './Screen';
 
 export function BottomSheet({
   visible,
@@ -73,7 +73,7 @@ export function BottomSheet({
         <KeyboardAvoidingView
           behavior="padding"
           keyboardVerticalOffset={0}
-          style={styles.keyboardWrap}
+          style={[styles.keyboardWrap, { paddingTop: insets.top + 6 }]}
           pointerEvents="box-none"
         >
           <Animated.View
@@ -111,14 +111,14 @@ export function BottomSheet({
               </View>
             ) : null}
             {scrollable ? (
-              <ScrollView
-                style={{ flexGrow: 0 }}
+              <FormScroll
+                style={{ flexGrow: 0, flexShrink: 1 }}
                 contentContainerStyle={[styles.content, contentStyle]}
                 keyboardShouldPersistTaps="handled"
                 showsVerticalScrollIndicator={false}
               >
                 {children}
-              </ScrollView>
+              </FormScroll>
             ) : (
               <View style={[styles.content, { flexShrink: 1 }, contentStyle]}>{children}</View>
             )}
@@ -140,12 +140,14 @@ const styles = StyleSheet.create({
     backgroundColor: colors.overlay,
   },
   keyboardWrap: {
+    flex: 1,
     width: '100%',
     maxWidth: layout.screenMaxWidth,
     alignSelf: 'center',
     justifyContent: 'flex-end',
   },
   sheet: {
+    flexShrink: 1,
     backgroundColor: colors.surface,
     borderTopLeftRadius: radii.xxl,
     borderTopRightRadius: radii.xxl,

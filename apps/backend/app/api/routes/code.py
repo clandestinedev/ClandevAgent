@@ -55,6 +55,7 @@ from app.services.code_agent import (
 )
 from app.services.code_agent_tools import SSE_CLOSING_STATUSES, build_preview_bundle, line_diff_counts, loc
 from app.services.code_service import (
+    TEMPLATES,
     build_zip,
     detect_language,
     normalize_project_path,
@@ -113,7 +114,7 @@ async def _get_changeset_bundle(
 ) -> tuple[CodeChangeSet, CodeProject, list[CodeChange]]:
     changeset = (
         await db.execute(
-            select(CodeChangeSet).where(CodeChangeSet.id == changeset_id, CodeChangeSet.user_id == user.id)
+            select(CodeChangeSet).where(CodeChangeSet.id == changeset_id, CodeChangeSet.user_id == user.id).with_for_update()
         )
     ).scalar_one_or_none()
     if changeset is None:
@@ -302,6 +303,14 @@ async def _finalize_agent_runs(
             )
 
 
+@router.get("/templates")
+async def list_project_templates(user: User = Depends(get_current_user)) -> list[dict]:
+    return [
+        {**{k: v for k, v in item.items() if k != "files"}, "paths": ["README.md", *item["files"]]}
+        for item in TEMPLATES
+    ]
+
+
 @router.get("/projects", response_model=list[CodeProjectOut])
 async def list_projects(
     user: User = Depends(get_current_user),
@@ -434,13 +443,20 @@ async def update_file(
     project = await _get_owned_project(db, user, project_id)
     file = (
         await db.execute(
-            select(ProjectFile).where(
+            select(ProjectFile).with_for_update().where(
                 ProjectFile.id == file_id, ProjectFile.project_id == project.id, ProjectFile.user_id == user.id
             )
         )
     ).scalar_one_or_none()
     if file is None:
         raise not_found("file_not_found", "File not found.")
+    if body.expected_revision and file.updated_at != body.expected_revision:
+        raise conflict("stale_file", "This file changed elsewhere.")
+    if body.path is not None:
+        path = normalize_project_path(body.path)
+        if any(f.id != file.id and f.path == path for f in await _project_files(db, project)):
+            raise conflict("file_exists", "Choose another path.")
+        file.path = path
     file.content = body.content
     file.language = detect_language(file.path)
     file.updated_at = utcnow()
@@ -454,19 +470,22 @@ async def update_file(
 async def delete_file(
     project_id: uuid.UUID,
     file_id: uuid.UUID,
+    expected_revision: datetime | None = None,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> Response:
     project = await _get_owned_project(db, user, project_id)
     file = (
         await db.execute(
-            select(ProjectFile).where(
+            select(ProjectFile).with_for_update().where(
                 ProjectFile.id == file_id, ProjectFile.project_id == project.id, ProjectFile.user_id == user.id
             )
         )
     ).scalar_one_or_none()
     if file is None:
         raise not_found("file_not_found", "File not found.")
+    if expected_revision and file.updated_at != expected_revision:
+        raise conflict("stale_file", "This file changed elsewhere.")
     await db.delete(file)
     project.updated_at = utcnow()
     await db.commit()
@@ -672,9 +691,11 @@ async def apply_changeset(
     for change in changes:
         existing = (
             await db.execute(
-                select(ProjectFile).where(ProjectFile.project_id == project.id, ProjectFile.path == change.path)
+                select(ProjectFile).with_for_update().where(ProjectFile.project_id == project.id, ProjectFile.path == change.path)
             )
         ).scalar_one_or_none()
+        if (existing.content if existing else None) != change.previous_content:
+            raise conflict("invalid_changeset_state", "The file has changed since review.")
         if change.action == "delete":
             if existing is not None:
                 await db.delete(existing)
@@ -730,19 +751,26 @@ async def reject_changeset(
 @router.post("/changesets/{changeset_id}/undo", response_model=CodeChangeSetOut)
 async def undo_changeset(
     changeset_id: uuid.UUID,
+    body: dict[str, uuid.UUID] | None = None,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> CodeChangeSetOut:
     changeset, project, changes = await _get_changeset_bundle(db, user, changeset_id)
     if changeset.status != "applied":
         raise conflict("invalid_changeset_state", "Only applied change sets can be undone.")
+    target = (body or {}).get("change_id")
+    selected = [c for c in changes if c.status == "applied" and (not target or c.id == target)]
+    if not selected:
+        raise conflict("invalid_changeset_state", "No applied changes selected.")
     now = utcnow()
-    for change in changes:
+    for change in selected:
         existing = (
             await db.execute(
-                select(ProjectFile).where(ProjectFile.project_id == project.id, ProjectFile.path == change.path)
+                select(ProjectFile).with_for_update().where(ProjectFile.project_id == project.id, ProjectFile.path == change.path)
             )
         ).scalar_one_or_none()
+        if (existing.content if existing else None) != change.new_content:
+            raise conflict("invalid_changeset_state", "The file has changed since application.")
         if change.previous_content is None:
             if existing is not None:
                 await db.delete(existing)
@@ -761,7 +789,7 @@ async def undo_changeset(
             existing.language = detect_language(existing.path)
             existing.updated_at = now
         change.status = "reverted"
-    changeset.status = "undone"
+    changeset.status = "applied" if any(c.status == "applied" for c in changes) else "undone"
     changeset.undone_at = now
     project.updated_at = now
     await db.flush()
@@ -831,7 +859,7 @@ async def create_agent_run(
         logs=[],
         files=[],
         iterations=0,
-        max_iterations=settings.code_agent_max_iterations,
+        max_iterations=body.max_iterations or settings.code_agent_max_iterations,
         last_event_seq=0,
     )
     db.add(run)

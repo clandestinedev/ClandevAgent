@@ -1,8 +1,11 @@
 import { Ionicons } from '@expo/vector-icons';
+import * as Clipboard from 'expo-clipboard';
+import { shareSource } from '@/lib/files';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   KeyboardAvoidingView,
   Pressable,
   ScrollView,
@@ -83,11 +86,11 @@ function sortFiles(list: ProjectFile[]): ProjectFile[] {
 }
 
 export default function CodeWorkspaceScreen() {
-  const params = useLocalSearchParams<{ id: string }>();
+  const params = useLocalSearchParams<{ id: string; brief?:string }>();
   const projectId = String(params.id || '');
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { height: windowHeight } = useWindowDimensions();
+  const { height: windowHeight, width } = useWindowDimensions();
   const { t } = useI18n();
   const { user } = useAuth();
   const { showToast } = useToast();
@@ -122,6 +125,9 @@ export default function CodeWorkspaceScreen() {
 
   const [pickerOpen, setPickerOpen] = useState(false);
   const [newFileOpen, setNewFileOpen] = useState(false);
+  const [moving, setMoving] = useState<ProjectFile | null>(null);
+  const versions = useRef(new Map<string,string>());
+  const saving = useRef<Promise<boolean> | null>(null);
   const [newFilePath, setNewFilePath] = useState('');
   const [newFileError, setNewFileError] = useState<string | null>(null);
   const [creatingFile, setCreatingFile] = useState(false);
@@ -132,6 +138,7 @@ export default function CodeWorkspaceScreen() {
   const [busyAction, setBusyAction] = useState<DiffBusyAction>(null);
   const busyActionRef = useRef<DiffBusyAction>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyRun, setHistoryRun] = useState<string | null>(null);
   const [approvalTarget, setApprovalTarget] = useState<CodeChangeSet | null>(null);
   const [previewKey, setPreviewKey] = useState(1);
   const [runtimeOutput, setRuntimeOutput] = useState<RuntimeResult | null>(null);
@@ -150,6 +157,7 @@ export default function CodeWorkspaceScreen() {
   const selectedFile = files.find((f) => f.id === selectedFileId) || null;
 
   const chooseFile = useCallback((list: ProjectFile[], preferredId?: string | null, preferredPath?: string | null) => {
+    versions.current = new Map(list.map(f => [f.id, f.revision || f.updated_at]));
     const target =
       (preferredPath && list.find((f) => f.path === preferredPath)) ||
       (preferredId && list.find((f) => f.id === preferredId)) ||
@@ -171,7 +179,7 @@ export default function CodeWorkspaceScreen() {
     setSaveState('idle');
   }, []);
 
-  const flushSave = useCallback(async (): Promise<boolean> => {
+  const saveOne = useCallback(async (): Promise<boolean> => {
     if (saveTimerRef.current) {
       clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
@@ -181,9 +189,11 @@ export default function CodeWorkspaceScreen() {
     pendingSaveRef.current = null;
     if (mountedRef.current) setSaveState('saving');
     try {
-      const updated = await codeApi.updateFile(projectId, pending.fileId, pending.content);
+      const updated = await codeApi.updateFile(projectId, pending.fileId, pending.content, versions.current.get(pending.fileId));
+      versions.current.set(updated.id, updated.revision || updated.updated_at);
       if (mountedRef.current) {
-        setFiles((prev) => prev.map((f) => (f.id === updated.id ? updated : f)));
+        setFiles(prev => prev.map(f => f.id === updated.id
+          ? {...updated, content:f.content === pending.content ? updated.content : f.content} : f));
         if (selectedIdRef.current === pending.fileId) {
           if (draftRef.current === updated.content) {
             setDirty(false);
@@ -192,12 +202,6 @@ export default function CodeWorkspaceScreen() {
             setSaveState('saving');
           }
         }
-      }
-      if (pendingSaveRef.current && !saveTimerRef.current) {
-        saveTimerRef.current = setTimeout(() => {
-          saveTimerRef.current = null;
-          void flushSaveRef.current();
-        }, 500);
       }
       return true;
     } catch (err) {
@@ -209,6 +213,13 @@ export default function CodeWorkspaceScreen() {
       return false;
     }
   }, [projectId, showToast, t]);
+  const flushSave = useCallback(async (): Promise<boolean> => {
+    while (saving.current || pendingSaveRef.current) {
+      if (!saving.current) saving.current = saveOne().finally(() => { saving.current = null; });
+      if (!await saving.current) return false;
+    }
+    return true;
+  }, [saveOne]);
   flushSaveRef.current = flushSave;
 
   const refreshChangesets = useCallback(async (): Promise<CodeChangeSet[] | null> => {
@@ -216,10 +227,11 @@ export default function CodeWorkspaceScreen() {
       const list = await codeApi.listChangeSets(projectId);
       if (mountedRef.current) setChangesets(list);
       return list;
-    } catch {
+    } catch (error) {
+      if (mountedRef.current) showToast(describeError(error,t), 'danger');
       return null;
     }
-  }, [projectId]);
+  }, [projectId,showToast,t]);
 
   const agent = useCodeAgent({
     projectId,
@@ -259,6 +271,8 @@ export default function CodeWorkspaceScreen() {
     }
     return changesets[0] || null;
   }, [latestRun, changesets]);
+  const panelRun = runs.find(item => item.id === historyRun) || latestRun;
+  const panelChanges = historyRun ? changesets.find(item=>item.id===panelRun?.changeset_id) || null : activeChangeset;
 
   const runExts = runtime?.enabled ? (runtime.languages.includes('python') ? ['py'] : ['js', 'mjs']) : [];
   const canRun =
@@ -279,10 +293,11 @@ export default function CodeWorkspaceScreen() {
         codeApi.listFiles(projectId),
         codeApi.listChangeSets(projectId),
         codeApi.runtimeConfig().catch(() => ({ enabled: false, languages: [], image: null }) as RuntimeConfig),
-        codeApi.listAgentRuns(projectId).catch(() => [] as CodeAgentRun[]),
+        codeApi.listAgentRuns(projectId),
       ]);
       if (!mountedRef.current) return;
       setProject(proj);
+      if (params.brief && !agentRuns.length) setPrompt(proj.description);
       const sorted = sortFiles(list);
       setFiles(sorted);
       setChangesets(csets);
@@ -301,14 +316,15 @@ export default function CodeWorkspaceScreen() {
 
   useEffect(() => {
     mountedRef.current = true;
+    const subscription=AppState.addEventListener('change',state=>{
+      if (state!=='active') void flushSaveRef.current();
+    });
     void loadAll();
     return () => {
       mountedRef.current = false;
+      subscription.remove();
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-      const pending = pendingSaveRef.current;
-      if (pending) {
-        void codeApi.updateFile(projectId, pending.fileId, pending.content).catch(() => undefined);
-      }
+      void flushSaveRef.current();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId]);
@@ -335,10 +351,7 @@ export default function CodeWorkspaceScreen() {
 
   const selectFile = async (next: ProjectFile): Promise<boolean> => {
     if (next.id === selectedFileId) return true;
-    if (pendingSaveRef.current) {
-      const ok = await flushSave();
-      if (!ok) return false;
-    }
+    if (!await flushSave()) return false;
     const target = files.find((f) => f.id === next.id) || next;
     selectedIdRef.current = target.id;
     draftRef.current = target.content;
@@ -367,6 +380,7 @@ export default function CodeWorkspaceScreen() {
   };
 
   const openAddFile = () => {
+    setMoving(null);
     setNewFilePath('');
     setNewFileError(null);
     setNewFileOpen(true);
@@ -384,9 +398,13 @@ export default function CodeWorkspaceScreen() {
     setCreatingFile(true);
     setNewFileError(null);
     try {
-      if (pendingSaveRef.current) await flushSave();
-      const created = await codeApi.createFile(projectId, { path });
-      const next = sortFiles([...files, created]);
+      if (!await flushSave()) return;
+      const created = moving
+        ? await codeApi.updateFile(projectId,moving.id,moving.content,versions.current.get(moving.id),path)
+        : await codeApi.createFile(projectId, { path });
+      if (moving && created.path !== path) throw new Error(t('errors.badRequest'));
+      versions.current.set(created.id,created.revision || created.updated_at);
+      const next = sortFiles([...files.filter(f=>f.id!==created.id), created]);
       setFiles(next);
       setNewFileOpen(false);
       setNewFilePath('');
@@ -397,7 +415,7 @@ export default function CodeWorkspaceScreen() {
       setDirty(false);
       setSaveState('idle');
       setTab('editor');
-      showToast(t('code.workspace.fileCreated'), 'success');
+      showToast(t(moving ? 'common.saved' : 'code.workspace.fileCreated'), 'success');
     } catch (err) {
       setNewFileError(describeError(err, t));
     } finally {
@@ -409,12 +427,8 @@ export default function CodeWorkspaceScreen() {
     if (!fileToDelete || deletingFile) return;
     setDeletingFile(true);
     try {
-      if (fileToDelete.id === selectedIdRef.current) {
-        if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-        saveTimerRef.current = null;
-        pendingSaveRef.current = null;
-      }
-      await codeApi.deleteFile(projectId, fileToDelete.id);
+      if (!await flushSave()) return;
+      await codeApi.deleteFile(projectId, fileToDelete.id, versions.current.get(fileToDelete.id) || fileToDelete.updated_at);
       const remaining = files.filter((f) => f.id !== fileToDelete.id);
       setFiles(remaining);
       if (fileToDelete.id === selectedIdRef.current) chooseFile(remaining);
@@ -451,8 +465,8 @@ export default function CodeWorkspaceScreen() {
     setTab('preview');
   };
 
-  const openFullscreenPreview = () => {
-    void flushSave();
+  const openFullscreenPreview = async () => {
+    if (!await flushSave()) return;
     router.push(`/code/${projectId}/preview`);
   };
 
@@ -485,6 +499,7 @@ export default function CodeWorkspaceScreen() {
   // ------------------------- Code Agent -------------------------
 
   const sendPrompt = async () => {
+    setHistoryRun(null);
     if (startingRun || agentActive) return;
     const text = prompt.trim();
     const ok = await startRun(text);
@@ -500,6 +515,8 @@ export default function CodeWorkspaceScreen() {
   };
 
   const retryAgent = (runId?: string) => {
+    if (agentActive) return;
+    setHistoryRun(null);
     const target = runId || latestRun?.id;
     if (target) void retryRun(target);
   };
@@ -578,12 +595,13 @@ export default function CodeWorkspaceScreen() {
     }
   };
 
-  const undoChangeset = async (cs: CodeChangeSet) => {
+  const undoChangeset = async (cs: CodeChangeSet, changeId?: string) => {
     if (busyActionRef.current) return;
     busyActionRef.current = 'undo';
     setBusyAction('undo');
     try {
-      const updated = await codeApi.undoChangeSet(cs.id);
+      if (!await flushSave()) return;
+      const updated = await codeApi.undoChangeSet(cs.id,changeId);
       updateChangeset(updated);
       await reloadFilesReconcile(selectedFile?.path ?? null);
       await refreshChangesets();
@@ -615,7 +633,7 @@ export default function CodeWorkspaceScreen() {
   };
 
   const saveLabel =
-    saveState === 'saving' || pendingSaveRef.current
+    saveState === 'saving'
       ? t('code.workspace.saveSaving')
       : saveState === 'error'
         ? t('code.workspace.saveError')
@@ -623,7 +641,8 @@ export default function CodeWorkspaceScreen() {
   const saveColor =
     saveState === 'error' ? colors.danger : pendingSaveRef.current || saveState === 'saving' ? colors.primaryGlow : colors.success;
 
-  const goBack = () => {
+  const goBack = async () => {
+    if (!await flushSave()) return;
     if (router.canGoBack()) router.back();
     else router.replace('/code');
   };
@@ -634,7 +653,11 @@ export default function CodeWorkspaceScreen() {
       onBack={goBack}
       eyebrow={t('code.eyebrow')}
       title={project?.name || t('code.workspace.editorLoading')}
-      right={<ActivityButton compact />}
+      right={<>
+        <IconButton testID="code-history" icon="time-outline" size={36}
+          accessibilityLabel={t('code.workspace.history')} onPress={()=>setHistoryOpen(true)}/>
+        <ActivityButton compact />
+      </>}
     />
   );
 
@@ -704,7 +727,7 @@ export default function CodeWorkspaceScreen() {
               onPress={() => switchTab(item.key)}
               style={({ pressed }) => [styles.tab, active && styles.tabActive, pressed && { opacity: 0.8 }]}
             >
-              <Ionicons name={item.icon} size={14} color={active ? colors.primaryGlow : colors.textSecondary} />
+              {width>=390 && <Ionicons name={item.icon} size={14} color={active ? colors.primaryGlow : colors.textSecondary} />}
               <AppText
                 numberOfLines={1}
                 maxFontSizeMultiplier={1.25}
@@ -740,6 +763,12 @@ export default function CodeWorkspaceScreen() {
           onOpenFile={(file) => void openFileFromTab(file)}
           onAddFile={openAddFile}
           onDeleteFile={setFileToDelete}
+          onRename={file => {
+            setMoving(file);
+            setNewFilePath(file.path);
+            setNewFileError(null);
+            setNewFileOpen(true);
+          }}
           onOpenDiff={(cs) => openReview(cs)}
           onGoChat={() => switchTab('chat')}
         />
@@ -762,7 +791,7 @@ export default function CodeWorkspaceScreen() {
         />
         </View>
       ) : tab === 'editor' ? (
-        <View style={{ flex: 1, paddingBottom: Math.max(insets.bottom, 0) }} testID="code-editor-tab">
+        <KeyboardAvoidingView behavior="padding" style={{ flex: 1, paddingBottom: insets.bottom }} testID="code-editor-tab">
           {/* Compact editor toolbar: explorer toggle + primary actions */}
           <View style={styles.editorToolbar}>
             <Pressable
@@ -914,17 +943,16 @@ export default function CodeWorkspaceScreen() {
                 {selectedFile ? selectedFile.path : t('code.workspace.noFile')}
               </AppText>
               <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={t('code.workspace.saveSaved')}
-                onPress={() => {
-                  if (saveState === 'error') void flushSave();
-                }}
+                accessibilityRole={saveState === 'error' ? 'button' : 'text'}
+                accessibilityLabel={saveLabel}
+                accessibilityHint={saveState === 'error' ? t('common.retry') : undefined}
+                onPress={saveState === 'error' ? () => void flushSave() : undefined}
                 style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}
               >
-                {saveState === 'saving' || pendingSaveRef.current ? (
+                {saveState === 'saving' ? (
                   <ActivityIndicator
                     size="small"
-                    color={saveState === 'error' ? colors.danger : colors.primaryGlow}
+                    color={saveColor}
                     style={{ transform: [{ scale: 0.6 }] }}
                   />
                 ) : (
@@ -936,13 +964,13 @@ export default function CodeWorkspaceScreen() {
                 )}
                 <AppText style={{ color: saveColor, fontFamily: fonts.medium, fontSize: 11 }}>{saveLabel}</AppText>
               </Pressable>
-              <IconButton
-                icon="folder-open-outline"
-                size={30}
-                variant="ghost"
-                accessibilityLabel={t('code.agent.tabFiles')}
-                onPress={() => switchTab('files')}
-              />
+              {selectedFile && <>
+                <IconButton icon="copy-outline" size={34} variant="ghost" accessibilityLabel={t('common.copy')}
+                  onPress={() => void Clipboard.setStringAsync(draft).then(()=>showToast(t('common.copied'),'success'))
+                    .catch(()=>showToast(t('errors.generic'),'danger'))} />
+                <IconButton icon="download-outline" size={34} variant="ghost" accessibilityLabel={t('common.download')}
+                  onPress={() => void shareSource(baseName(selectedFile.path),draft).catch(()=>showToast(t('errors.exportFailed'),'danger'))} />
+              </>}
             </View>
             <View style={{ flex: 1, minHeight: 160 }}>
               {selectedFile ? (
@@ -958,7 +986,7 @@ export default function CodeWorkspaceScreen() {
               )}
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       ) : (
         <KeyboardAvoidingView
           style={{ flex: 1 }}
@@ -1244,6 +1272,8 @@ export default function CodeWorkspaceScreen() {
                     <AppText variant="small" color={colors.textSecondary} style={{ marginTop: 6, fontSize: 12.5 }}>
                       {latestRun.summary}
                     </AppText>
+                    <Button label={t('code.agent.viewLogs')} icon="document-text-outline" variant="secondary"
+                      onPress={()=>{setHistoryRun(null);setSheetOpen(true);}} />
                     <Button
                       testID="code-chat-retry"
                       label={retrying ? t('code.agent.retrying') : t('code.agent.retry')}
@@ -1292,7 +1322,7 @@ export default function CodeWorkspaceScreen() {
               isAgentMode={agentMode}
               active={agentActive}
               stopping={stopping}
-              onOpen={() => setSheetOpen(true)}
+              onOpen={() => {setHistoryRun(null);setSheetOpen(true);}}
               onStop={stopActiveRun}
             />
 
@@ -1353,7 +1383,25 @@ export default function CodeWorkspaceScreen() {
         testID="changeset-history-sheet"
         footer={<Button label={t('common.close')} variant="secondary" onPress={() => setHistoryOpen(false)} fullWidth />}
       >
-        {changesets.length === 0 ? (
+        <AppText variant="smallMedium">{t('code.agent.iterations')}</AppText>
+        <View style={{flexDirection:'row',gap:6,marginVertical:8}}>
+          {[1,2,3,4,5].map(limit=><Button key={limit} label={String(limit)}
+            variant={agent.maxIterations===limit?'primary':'secondary'} style={{flex:1}}
+            onPress={()=>agent.setMaxIterations(limit)}/>)}
+        </View>
+        {runs.map(item=><Pressable key={item.id} accessibilityRole="button"
+          style={[styles.historyRow,{marginBottom:8}]} onPress={()=>{
+            setHistoryOpen(false);
+            setHistoryRun(item.id);
+            setTimeout(()=>{if(mountedRef.current)setSheetOpen(true);},220);
+          }}>
+          <View style={{flex:1}}>
+            <AppText variant="smallMedium" numberOfLines={2}>{item.prompt}</AppText>
+            <AppText variant="small" color={colors.textSecondary} numberOfLines={2}>{item.summary}</AppText>
+          </View>
+          <Ionicons name="document-text-outline" color={colors.primaryGlow} size={18}/>
+        </Pressable>)}
+        {!changesets.length && !runs.length ? (
           <EmptyState
             icon="time-outline"
             title={t('code.workspace.history')}
@@ -1370,7 +1418,7 @@ export default function CodeWorkspaceScreen() {
                   accessibilityRole="button"
                   onPress={() => {
                     setHistoryOpen(false);
-                    openReview(cs);
+                    setTimeout(()=>{if (mountedRef.current) openReview(cs);},220);
                   }}
                   style={({ pressed }) => [styles.historyRow, pressed && { opacity: 0.82 }]}
                 >
@@ -1404,13 +1452,13 @@ export default function CodeWorkspaceScreen() {
         onClose={() => {
           if (!creatingFile) setNewFileOpen(false);
         }}
-        title={t('code.workspace.newFileTitle')}
+        title={t(moving ? 'code.workspace.move' : 'code.workspace.newFileTitle')}
         subtitle={t('code.workspace.newFileHint')}
         testID="new-file-sheet"
         footer={
           <Button
             testID="create-file-submit"
-            label={creatingFile ? t('common.saving') : t('code.workspace.newFileCreate')}
+            label={creatingFile ? t('common.saving') : t(moving ? 'common.save' : 'code.workspace.newFileCreate')}
             icon="add"
             loading={creatingFile}
             onPress={() => void createFile()}
@@ -1440,7 +1488,7 @@ export default function CodeWorkspaceScreen() {
         onClose={() => setReviewOpen(false)}
         onApply={(cs) => void applyChangeset(cs)}
         onReject={(cs) => void rejectChangeset(cs)}
-        onUndo={(cs) => void undoChangeset(cs)}
+        onUndo={(cs, changeId) => void undoChangeset(cs,changeId)}
         busyAction={busyAction}
       />
 
@@ -1522,23 +1570,23 @@ export default function CodeWorkspaceScreen() {
 
       <CodeActivitySheet
         visible={sheetOpen}
-        onClose={() => setSheetOpen(false)}
-        run={latestRun}
-        changeset={activeChangeset}
-        elapsedMs={elapsedMs}
-        onStop={stopActiveRun}
-        onRetry={() => retryAgent()}
+        onClose={() => {setHistoryRun(null);setSheetOpen(false);}}
+        run={panelRun}
+        changeset={panelChanges}
+        elapsedMs={panelRun===latestRun?elapsedMs:panelRun?.duration_ms ?? 0}
+        onStop={()=>void cancelRun(panelRun?.id)}
+        onRetry={() => retryAgent(panelRun?.id)}
         onOpenDiff={() => {
-          if (activeChangeset) openReview(activeChangeset, true);
+          if (panelChanges) openReview(panelChanges, true);
         }}
         onApply={() => {
-          if (activeChangeset) void applyChangeset(activeChangeset);
+          if (panelChanges) void applyChangeset(panelChanges);
         }}
         onReject={() => {
-          if (activeChangeset) void rejectChangeset(activeChangeset);
+          if (panelChanges) void rejectChangeset(panelChanges);
         }}
         onUndo={() => {
-          if (activeChangeset) void undoChangeset(activeChangeset);
+          if (panelChanges) void undoChangeset(panelChanges);
         }}
         busyAction={busyAction}
         stopping={stopping}
@@ -1558,7 +1606,7 @@ const styles = StyleSheet.create({
   },
   tab: {
     flex: 1,
-    height: 38,
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',

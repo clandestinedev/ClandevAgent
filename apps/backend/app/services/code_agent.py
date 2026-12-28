@@ -390,6 +390,7 @@ class AgentRunContext:
                 step["finished_at"] = _iso()
 
     async def fail(self, code: str, summary: str, *, failed_files: list[str] | None = None) -> None:
+        await self.log(code, level="error", scope=self.activity or "agent")
         for step in self.steps:
             if step.get("status") == "running":
                 step["status"] = "failed"
@@ -407,6 +408,7 @@ class AgentRunContext:
         await self._emit(kind="status", activity=self.activity, summary=summary, files=failed_files or [], data={"error": code})
 
     async def cancel(self) -> None:
+        await self.log("cancelled", level="warning", scope=self.activity or "agent")
         for step in self.steps:
             if step.get("status") in ("running", "pending"):
                 step["status"] = "skipped"
@@ -546,7 +548,7 @@ class _AgentFlow:
             plan_summary = _loc(self.locale, "Work plan prepared.", "Rencana kerja disusun.")
         await ctx.step_update(plan_step["id"], status="completed", summary=plan_summary, files=[op["path"] for op in operations])
         await ctx.log(
-            _loc(self.locale, f"Plan: {plan_summary}", f"Rencana: {plan_summary}"),
+            _loc(self.locale, f"{len(operations)} operations validated.", f"{len(operations)} operasi divalidasi."),
             level="info",
             scope="planner",
             files=[op["path"] for op in operations],
@@ -663,7 +665,7 @@ class _AgentFlow:
             try:
                 path = normalize_project_path(str(raw.get("path") or ""))
             except AppError:
-                await ctx.log(_loc(self.locale, f"Blocked a path outside the workspace: {raw.get('path')!r}", f"Path di luar workspace diblokir: {raw.get('path')!r}"), level="warning", scope="tool")
+                await ctx.log("invalid_path", level="warning", scope="tool")
                 continue
             action = str(raw.get("action") or "").lower()
             existing = files_by_path.get(path)
@@ -1094,9 +1096,6 @@ class CodeAgentManager:
             if config_row is None or config_row.user_id != ctx.user_id:
                 await ctx.fail("ai_config_not_found", _loc(locale, "The AI configuration for this task is no longer available.", "Konfigurasi AI untuk tugas ini sudah tidak tersedia."))
                 return
-            if config_row.user_id != ctx.user_id:
-                await ctx.fail("ai_config_not_found", _loc(locale, "The AI configuration for this task is no longer available.", "Konfigurasi AI untuk tugas ini sudah tidak tersedia."))
-                return
             config = resolve_config(config_row)
             flow = _AgentFlow(ctx, project, config)
             if ctx.mode == "agent":
@@ -1116,7 +1115,7 @@ class CodeAgentManager:
                 await ctx.fail(exc.code, exc.message)
         except ProviderError as exc:
             if ctx is not None:
-                await ctx.fail(exc.code or "provider_error", exc.message)
+                await ctx.fail(exc.code or "provider_error", _loc(ctx.locale, "Check the provider settings and quota, then retry.", "Periksa konfigurasi dan kuota penyedia, lalu coba lagi."))
         except AppError as exc:
             if ctx is not None:
                 await ctx.fail(exc.code, exc.message)

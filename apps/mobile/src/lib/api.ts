@@ -24,6 +24,7 @@ import type {
   RuntimeResult,
   StoredFile,
   StoredFileKind,
+  Starter,
   User,
 } from '@/types/api';
 
@@ -374,7 +375,45 @@ export const aiApi = {
 // Files
 // ---------------------------------------------------------------------------
 
+export type UploadOptions = { signal: AbortSignal; progress: (ratio:number) => void };
+
+async function uploadWithProgress(form:FormData,kind:StoredFileKind,options:UploadOptions):Promise<StoredFile> {
+  const send = () => new Promise<StoredFile>((resolve,reject) => {
+    const xhr = new XMLHttpRequest();
+    const abort = () => xhr.abort();
+    if (options.signal.aborted) return reject(new ApiError(0,'aborted'));
+    xhr.open('POST',API_URL+'/files?kind='+encodeURIComponent(kind));
+    for (const [name,value] of Object.entries(authHeaders())) xhr.setRequestHeader(name,value);
+    xhr.timeout = 120000;
+    xhr.upload.onprogress = event => {
+      if (event.lengthComputable && event.total) options.progress(event.loaded/event.total);
+    };
+    xhr.onabort = () => reject(new ApiError(0,'aborted'));
+    xhr.onerror = () => reject(new ApiError(0,'network'));
+    xhr.ontimeout = () => reject(new ApiError(0,'timeout'));
+    xhr.onload = () => {
+      try {
+        const data = JSON.parse(xhr.responseText);
+        if (xhr.status>=200 && xhr.status<300 && data.id) resolve(data);
+        else reject(new ApiError(xhr.status,data.code || 'upload_failed'));
+      } catch { reject(new ApiError(xhr.status,'upload_failed')); }
+    };
+    xhr.onloadend = () => options.signal.removeEventListener('abort',abort);
+    options.signal.addEventListener('abort',abort);
+    xhr.send(form);
+  });
+  try { return await send(); }
+  catch (error) {
+    if (error instanceof ApiError && error.status===401 && !options.signal.aborted) {
+      if (await refreshTokens()) return send();
+      unauthorizedHandler?.();
+    }
+    throw error;
+  }
+}
+
 export const filesApi = {
+  uploadWithProgress,
   get: (id: string) => request<StoredFile>(`/files/${id}`),
   remove: (id: string) => request<void>(`/files/${id}`, { method: 'DELETE' }),
   uploadForm: (form: FormData, kind: StoredFileKind) =>
@@ -459,18 +498,19 @@ export const dropDocApi = {
 // ---------------------------------------------------------------------------
 
 export const codeApi = {
+  listTemplates: () => request<Starter[]>('/code/templates'),
   listProjects: () => request<CodeProject[]>('/code/projects'),
-  createProject: (input: { name: string; description?: string; template?: 'blank' | 'web' | 'python' }) =>
+  createProject: (input: { name: string; description?: string; template?: string; request_id?:string }) =>
     request<CodeProject>('/code/projects', { method: 'POST', body: input }),
   getProject: (id: string) => request<CodeProject>(`/code/projects/${id}`),
   deleteProject: (id: string) => request<void>(`/code/projects/${id}`, { method: 'DELETE' }),
   listFiles: (projectId: string) => request<ProjectFile[]>(`/code/projects/${projectId}/files`),
   createFile: (projectId: string, input: { path: string; content?: string }) =>
     request<ProjectFile>(`/code/projects/${projectId}/files`, { method: 'POST', body: input }),
-  updateFile: (projectId: string, fileId: string, content: string) =>
-    request<ProjectFile>(`/code/projects/${projectId}/files/${fileId}`, { method: 'PUT', body: { content } }),
-  deleteFile: (projectId: string, fileId: string) =>
-    request<void>(`/code/projects/${projectId}/files/${fileId}`, { method: 'DELETE' }),
+  updateFile: (projectId: string, fileId: string, content: string, expected_revision?: string, path?: string) =>
+    request<ProjectFile>(`/code/projects/${projectId}/files/${fileId}`, { method: 'PUT', body: { content, expected_revision, path } }),
+  deleteFile: (projectId: string, fileId: string, revision: string) =>
+    request<void>(`/code/projects/${projectId}/files/${fileId}?expected_revision=${encodeURIComponent(revision)}`, { method: 'DELETE' }),
   assist: (projectId: string, input: { prompt: string; model_config_id: string; active_path?: string | null }, signal?: AbortSignal) =>
     request<CodeChangeSet>(`/code/projects/${projectId}/assist`, { method: 'POST', body: input, timeoutMs: 240000, signal }),
   listChangeSets: (projectId: string) => request<CodeChangeSet[]>(`/code/projects/${projectId}/changesets`),
@@ -481,9 +521,9 @@ export const codeApi = {
     }),
   rejectChangeSet: (changeSetId: string) =>
     request<CodeChangeSet>(`/code/changesets/${changeSetId}/reject`, { method: 'POST' }),
-  undoChangeSet: (changeSetId: string) =>
-    request<CodeChangeSet>(`/code/changesets/${changeSetId}/undo`, { method: 'POST' }),
-  createAgentRun: (projectId: string, input: { prompt: string; model_config_id: string }) =>
+  undoChangeSet: (changeSetId: string, change_id?: string) =>
+    request<CodeChangeSet>(`/code/changesets/${changeSetId}/undo`, { method: 'POST', body: { change_id } }),
+  createAgentRun: (projectId: string, input: { prompt: string; model_config_id: string; max_iterations?: number }) =>
     request<CodeAgentRun>(`/code/projects/${projectId}/agent/runs`, { method: 'POST', body: input, timeoutMs: 60000 }),
   listAgentRuns: (projectId: string) => request<CodeAgentRun[]>(`/code/projects/${projectId}/agent/runs`),
   getAgentRun: (runId: string) => request<CodeAgentRun>(`/code/agent/runs/${runId}`),

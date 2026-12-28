@@ -59,6 +59,8 @@ export const id: TranslationTree = {
     loading: 'Menyiapkan workspace kamu…',
   },
   login: {
+    confirmPassword: 'Konfirmasi kata sandi',
+    passwordMismatch: 'Kata sandi tidak cocok.',
     eyebrow: 'WORKSPACE AI PRIBADI',
     title: 'Workspace AI pribadimu.',
     subtitle:
@@ -205,6 +207,9 @@ export const id: TranslationTree = {
     freeBadge: 'Gratis',
   },
   attachments: {
+    generation: 'Matikan pembuatan gambar sebelum mengirim lampiran.',
+    front: 'Kamera depan',
+    back: 'Kamera belakang',
     title: 'Tambah lampiran',
     subtitle: 'Lampirkan gambar atau dokumen ke pesanmu.',
     galleryTitle: 'Galeri foto',
@@ -243,6 +248,7 @@ export const id: TranslationTree = {
       generating: 'Lagi bikin gambar…',
       generating_image: 'Lagi bikin gambar…',
       planning: 'Lagi nyusun rencana…',
+      reviewing: 'Meninjau perubahan…',
       reading_files: 'Lagi baca file…',
       analyzing_code: 'Lagi analisis kode…',
       creating_files: 'Lagi bikin file…',
@@ -427,6 +433,13 @@ export const id: TranslationTree = {
     templateLabel: 'Template',
   },
   code: {
+    all: 'Semua',
+    source: 'Edit dan ekspor',
+    browser: 'Pratinjau web',
+    brief: 'Jelaskan proyek yang ingin dibuat oleh agen.',
+    templateSearch: 'Cari bahasa atau framework',
+    noMatches: 'Tidak ada templat yang cocok',
+    nameError: 'Masukkan nama proyek dengan 1 hingga 160 karakter.',
     eyebrow: 'CODE WORKSPACE',
     title: 'Bangun bersama AI pair programmer.',
     subtitle: 'Project, edit multi-file, diff, live preview, dan export ZIP.',
@@ -455,6 +468,9 @@ export const id: TranslationTree = {
     deleted: 'Project dihapus',
     loadError: 'Gagal memuat project.',
     workspace: {
+      move: 'Ubah nama atau pindahkan berkas',
+      searchFiles: 'Cari jalur dan isi berkas',
+      conflict: 'Berkas sudah berubah. Salin pekerjaan yang belum tersimpan dan buka ulang proyek.',
       files: 'File',
       explorerTitle: 'File explorer',
       addFile: 'File baru',
@@ -561,6 +577,7 @@ export const id: TranslationTree = {
       panelSubtitle: 'Event langsung dari tool dan pemeriksaan nyata',
       stepsTitle: 'Langkah pekerjaan',
       logsTitle: 'Log',
+      copyDiagnostics: 'Salin diagnostik',
       viewLogs: 'Lihat log',
       hideLogs: 'Sembunyikan log',
       duration: 'Durasi',

@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import React, { useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Linking, Platform, Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText } from '@/components/ui/AppText';
 import { BottomSheet } from '@/components/ui/BottomSheet';
@@ -21,6 +21,7 @@ export function AttachmentPickerSheet({
   const { t } = useI18n();
   const { showToast } = useToast();
   const [busy, setBusy] = useState<string | null>(null);
+  const [front,setFront] = useState(false);
 
   const run = async (key: string, fn: () => Promise<PickedFile[]>, kind: 'image' | 'document') => {
     if (busy) return;
@@ -33,7 +34,12 @@ export function AttachmentPickerSheet({
       }
     } catch (error) {
       const message = (error as Error)?.message;
-      if (message !== 'permission_denied') {
+      if (message==='permission_blocked' && Platform.OS!=='web') {
+        Alert.alert(t('attachments.permissionTitle'),t('attachments.permissionBody'),[
+          {text:t('common.cancel'),style:'cancel'},
+          {text:t('tabs.settings'),onPress:()=>void Linking.openSettings().catch(()=>showToast(t('errors.generic'),'danger'))},
+        ]);
+      } else if (message !== 'permission_denied') {
         showToast(t('errors.generic'), 'danger');
       } else {
         showToast(t('attachments.permissionBody'), 'danger');
@@ -52,26 +58,19 @@ export function AttachmentPickerSheet({
     fn: () => Promise<PickedFile[]>;
   }[] = [
     {
-      key: 'gallery',
-      icon: 'images-outline',
-      title: t('attachments.galleryTitle'),
-      hint: t('attachments.galleryHint'),
-      kind: 'image',
-      fn: async () => {
-        const item = await pickImageFromLibrary();
-        return item ? [item] : [];
-      },
-    },
-    {
       key: 'camera',
       icon: 'camera-outline',
       title: t('attachments.cameraTitle'),
       hint: t('attachments.cameraHint'),
       kind: 'image',
       fn: async () => {
-        const item = await takePhoto();
+        const item = await takePhoto(front);
         return item ? [item] : [];
       },
+    },
+    {
+      key:'gallery',icon:'images-outline',title:t('attachments.galleryTitle'),
+      hint:t('attachments.galleryHint'),kind:'image',fn:pickImageFromLibrary,
     },
     {
       key: 'document',
@@ -79,19 +78,24 @@ export function AttachmentPickerSheet({
       title: t('attachments.documentTitle'),
       hint: t('attachments.documentHint'),
       kind: 'document',
-      fn: async () => pickDocument({ multiple: false }),
+      fn: async () => pickDocument({ multiple: true }),
     },
   ];
 
   return (
     <BottomSheet
       visible={visible}
-      onClose={onClose}
+      onClose={()=>{if (!busy) onClose();}}
       title={t('attachments.title')}
       subtitle={t('attachments.subtitle')}
       testID="attachment-picker-sheet"
     >
       <View style={{ gap: 6, marginTop: 2 }}>
+        {Platform.OS!=='web' && <Pressable accessibilityRole="switch" accessibilityState={{checked:front}}
+          disabled={!!busy} style={{minHeight:44,flexDirection:'row',gap:10,alignItems:'center'}} onPress={()=>setFront(!front)}>
+          <Ionicons name="camera-reverse-outline" size={20} color={colors.primaryGlow}/>
+          <AppText>{t(front?'attachments.front':'attachments.back')}</AppText>
+        </Pressable>}
         {options.map((opt) => (
           <Pressable
             key={opt.key}

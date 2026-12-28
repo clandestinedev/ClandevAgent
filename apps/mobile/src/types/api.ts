@@ -109,6 +109,7 @@ export type ActivityStage =
   | 'generating'
   | 'generating_image'
   | 'planning'
+  | 'reviewing'
   | 'reading_files'
   | 'analyzing_code'
   | 'creating_files'
@@ -244,6 +245,20 @@ export interface DropDocJob {
   updated_at: string;
 }
 
+export interface Starter {
+  id:string;
+  name:string;
+  category:string;
+  language:string;
+  description:string;
+  entry:string;
+  build:string;
+  icon:string;
+  preview:boolean;
+  execution:boolean;
+  paths:string[];
+}
+
 export interface CodeProject {
   id: string;
   name: string;
@@ -254,6 +269,7 @@ export interface CodeProject {
 }
 
 export interface ProjectFile {
+  revision?: string;
   id: string;
   path: string;
   content: string;
@@ -319,6 +335,10 @@ export interface CodeAgentFileChange {
 }
 
 export interface CodeAgentLogEntry {
+  provider?: string;
+  http_status?: number;
+  duration_ms?: number;
+  code?: string;
   ts: string;
   level: 'info' | 'success' | 'warning' | 'error';
   scope: string;
@@ -327,6 +347,8 @@ export interface CodeAgentLogEntry {
 }
 
 export interface CodeAgentRun {
+  correlation_id?: string;
+  recoverable?: boolean;
   id: string;
   project_id: string;
   model_config_id: string | null;
@@ -353,6 +375,8 @@ export interface CodeAgentRun {
 }
 
 export interface CodeAgentEvent {
+  iterations?: number;
+  mode?: AgentRunMode;
   run_id: string;
   task_id: string;
   seq: number;

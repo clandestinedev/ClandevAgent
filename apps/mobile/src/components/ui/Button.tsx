@@ -30,7 +30,7 @@ interface ButtonProps {
   testID?: string;
 }
 
-const HEIGHT: Record<ButtonSize, number> = { sm: 32, md: 40, lg: 46 };
+const HEIGHT: Record<ButtonSize, number> = { sm: 36, md: 44, lg: 46 };
 const FONT: Record<ButtonSize, number> = { sm: 12.5, md: 14, lg: 14.5 };
 
 export function Button({
@@ -61,7 +61,7 @@ export function Button({
       hitSlop={size === 'sm' ? 4 : 2}
       style={({ pressed }) => [
         styles.base,
-        { height: HEIGHT[size], opacity: isDisabled ? 0.5 : pressed ? 0.86 : 1 },
+        { minHeight: HEIGHT[size], opacity: isDisabled ? 0.5 : pressed ? 0.86 : 1 },
         variant === 'primary' && shadows.glow,
         { backgroundColor: palette.bg, borderColor: palette.border },
         fullWidth && styles.full,

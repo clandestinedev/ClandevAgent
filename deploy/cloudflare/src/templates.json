@@ -1,0 +1,888 @@
+[
+  {
+    "id": "blank",
+    "name": "Blank project",
+    "category": "General",
+    "language": "Text",
+    "description": "Start with a README.",
+    "build": "None",
+    "entry": "README.md",
+    "icon": "folder-outline",
+    "preview": false,
+    "runtime": "external",
+    "execution": false,
+    "manifests": [],
+    "files": {}
+  },
+  {
+    "id": "custom",
+    "name": "Custom project",
+    "category": "General",
+    "language": "Mixed",
+    "description": "Organize your own files and directories.",
+    "build": "Depends on source",
+    "entry": "README.md",
+    "icon": "folder-outline",
+    "preview": false,
+    "runtime": "external",
+    "execution": false,
+    "manifests": [],
+    "files": {}
+  },
+  {
+    "id": "ai",
+    "name": "AI-generated project",
+    "category": "General",
+    "language": "Mixed",
+    "description": "Describe the project, then review suggested files.",
+    "build": "Configured AI model",
+    "entry": "README.md",
+    "icon": "chatbubble-outline",
+    "preview": false,
+    "runtime": "external",
+    "execution": false,
+    "manifests": [],
+    "files": {}
+  },
+  {
+    "id": "web",
+    "name": "HTML / CSS / JavaScript",
+    "category": "Web",
+    "language": "JavaScript",
+    "description": "Page with linked styles and scripts.",
+    "build": "No build step",
+    "entry": "index.html",
+    "icon": "globe-outline",
+    "preview": true,
+    "runtime": "browser",
+    "execution": false,
+    "manifests": [],
+    "files": {
+      "index.html": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <title>Clandev Web Starter</title>\n    <link rel=\"stylesheet\" href=\"styles.css\" />\n  </head>\n  <body>\n    <main class=\"page\">\n      <span class=\"eyebrow\">CLANDEVAGENT · WEB STARTER</span>\n      <h1>Build something<br /><em>worth previewing.</em></h1>\n      <p class=\"lede\">\n        This starter is live. Edit the files or ask the AI assistant to change it —\n        the preview updates from your project files.\n      </p>\n      <div class=\"actions\">\n        <button id=\"cta\">Count a click</button>\n        <span id=\"count\" class=\"count\">0 clicks</span>\n      </div>\n    </main>\n    <script src=\"app.js\"></script>\n  </body>\n</html>\n",
+      "styles.css": ":root {\n  color-scheme: dark;\n  --bg: #0b0b0f;\n  --surface: #16161e;\n  --primary: #8b5cf6;\n  --glow: #b49aff;\n  --text: #f5f3ff;\n  --muted: #a5a1b5;\n  --border: #30303d;\n}\n\n* { box-sizing: border-box; }\n\nbody {\n  margin: 0;\n  min-height: 100vh;\n  display: grid;\n  place-items: center;\n  padding: 32px 22px;\n  background:\n    radial-gradient(circle at 80% 10%, rgba(139, 92, 246, 0.22), transparent 42%),\n    var(--bg);\n  color: var(--text);\n  font-family: Inter, system-ui, -apple-system, sans-serif;\n}\n\n.page {\n  width: min(100%, 560px);\n  padding: 34px 28px;\n  border: 1px solid var(--border);\n  border-radius: 28px;\n  background: rgba(22, 22, 30, 0.92);\n}\n\n.eyebrow {\n  color: var(--glow);\n  font-family: ui-monospace, monospace;\n  font-size: 11px;\n  letter-spacing: 0.16em;\n}\n\nh1 {\n  margin: 18px 0 0;\n  font-size: clamp(34px, 8vw, 52px);\n  line-height: 1.02;\n  letter-spacing: -0.04em;\n}\n\nh1 em { color: var(--glow); font-style: normal; }\n\n.lede {\n  margin: 18px 0 26px;\n  color: var(--muted);\n  line-height: 1.6;\n  font-size: 15px;\n}\n\n.actions { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }\n\nbutton {\n  border: 0;\n  border-radius: 14px;\n  padding: 13px 18px;\n  background: var(--primary);\n  color: white;\n  font: inherit;\n  font-weight: 600;\n  cursor: pointer;\n}\n\nbutton:active { transform: scale(0.98); }\n.count { color: var(--muted); font-size: 14px; }\n",
+      "app.js": "const button = document.getElementById('cta');\nconst count = document.getElementById('count');\nlet clicks = 0;\n\nbutton.addEventListener('click', () => {\n  clicks += 1;\n  count.textContent = clicks === 1 ? '1 click' : `${clicks} clicks`;\n});\n"
+    }
+  },
+  {
+    "id": "web-ts",
+    "name": "TypeScript web",
+    "category": "Web",
+    "language": "TypeScript",
+    "description": "Typed browser entry and Vite.",
+    "build": "Node.js 22+, npm install and npm run dev",
+    "entry": "src/main.ts",
+    "icon": "globe-outline",
+    "preview": false,
+    "runtime": "external",
+    "execution": false,
+    "manifests": [
+      "package.json"
+    ],
+    "files": {
+      "src/main.ts": "const text:string = \"Hello\";\ndocument.querySelector(\"#app\")!.textContent=text;\n",
+      "index.html": "<!doctype html>\n<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<div id=\"app\"></div>\n<script type=\"module\" src=\"/src/main.ts\"></script>\n",
+      "package.json": "{\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"dev\": \"vite\",\n    \"build\": \"vite build\"\n  },\n  \"dependencies\": {\n    \"vite\": \"^7\",\n    \"typescript\": \"^5\"\n  }\n}\n"
+    }
+  },
+  {
+    "id": "react",
+    "name": "React",
+    "category": "Web",
+    "language": "JSX",
+    "description": "Interactive React counter with Vite.",
+    "build": "Node.js 22+, npm install and npm run dev",
+    "entry": "src/main.jsx",
+    "icon": "logo-react",
+    "preview": false,
+    "runtime": "external",
+    "execution": false,
+    "manifests": [
+      "package.json"
+    ],
+    "files": {
+      "src/main.jsx": "import React, {useState} from 'react';\nimport {createRoot} from 'react-dom/client';\nfunction Counter() {\n  const [n, setN] = useState(0);\n  return <button onClick={() => setN(n+1)}>Count {n}</button>;\n}\ncreateRoot(document.getElementById('app')).render(<Counter/>);\n",
+      "index.html": "<!doctype html>\n<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<div id=\"app\"></div>\n<script type=\"module\" src=\"/src/main.jsx\"></script>\n",
+      "package.json": "{\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"dev\": \"vite\",\n    \"build\": \"vite build\"\n  },\n  \"dependencies\": {\n    \"react\": \"^19\",\n    \"react-dom\": \"^19\",\n    \"vite\": \"^7\"\n  }\n}\n"
+    }
+  },
+  {
+    "id": "next",
+    "name": "Next.js",
+    "category": "Web",
+    "language": "JSX",
+    "description": "App Router layout and homepage.",
+    "build": "Node.js 22+, npm install and npm run dev",
+    "entry": "app/page.jsx",
+    "icon": "globe-outline",
+    "preview": false,
+    "runtime": "external",
+    "execution": false,
+    "manifests": [
+      "package.json"
+    ],
+    "files": {
+      "app/page.jsx": "export default function Home(){ return <main>Hello</main>; }\n",
+      "app/layout.jsx": "export default function Layout({children}){ return <html lang=\"en\"><body>{children}</body></html>; }\n",
+      "package.json": "{\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"dev\": \"next dev\"\n  },\n  \"dependencies\": {\n    \"next\": \"^16\",\n    \"react\": \"^19\",\n    \"react-dom\": \"^19\"\n  }\n}\n"
+    }
+  },
+  {
+    "id": "vue",
+    "name": "Vue",
+    "category": "Web",
+    "language": "JavaScript",
+    "description": "A reactive counter and render function.",
+    "build": "Node.js 22+, npm install and npm run dev",
+    "entry": "src/main.js",
+    "icon": "logo-vue",
+    "preview": false,
+    "runtime": "external",
+    "execution": false,
+    "manifests": [
+      "package.json"
+    ],
+    "files": {
+      "src/main.js": "import {createApp, h, ref} from 'vue';\nconst n = ref(0);\ncreateApp({render:()=>h('button',{onClick:()=>n.value++},String(n.value))}).mount('#app');\n",
+      "index.html": "<!doctype html>\n<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<div id=\"app\"></div>\n<script type=\"module\" src=\"/src/main.js\"></script>\n",
+      "package.json": "{\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"dev\": \"vite\",\n    \"build\": \"vite build\"\n  },\n  \"dependencies\": {\n    \"vue\": \"^3\",\n    \"vite\": \"^7\"\n  }\n}\n"
+    }
+  },
+  {
+    "id": "nuxt",
+    "name": "Nuxt",
+    "category": "Web",
+    "language": "Vue",
+    "description": "Nuxt root component.",
+    "build": "Node.js 22+, npm install and npm run dev",
+    "entry": "app/app.vue",
+    "icon": "logo-vue",
+    "preview": false,
+    "runtime": "external",
+    "execution": false,
+    "manifests": [
+      "package.json"
+    ],
+    "files": {
+      "app/app.vue": "<template><main>Hello</main></template>\n",
+      "package.json": "{\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"dev\": \"nuxt dev\"\n  },\n  \"dependencies\": {\n    \"nuxt\": \"^4\",\n    \"vue\": \"^3\"\n  }\n}\n"
+    }
+  },
+  {
+    "id": "svelte",
+    "name": "Svelte",
+    "category": "Web",
+    "language": "Svelte",
+    "description": "Counter component and Vite config.",
+    "build": "Node.js 22+, npm install and npm run dev",
+    "entry": "src/main.js",
+    "icon": "globe-outline",
+    "preview": false,
+    "runtime": "external",
+    "execution": false,
+    "manifests": [
+      "package.json"
+    ],
+    "files": {
+      "src/main.js": "import {mount} from 'svelte';\nimport App from './App.svelte';\nmount(App,{target:document.getElementById('app')});\n",
+      "index.html": "<!doctype html>\n<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<div id=\"app\"></div>\n<script type=\"module\" src=\"/src/main.js\"></script>\n",
+      "src/App.svelte": "<script>let n = $state(0);</script>\n<button onclick={() => n++}>Count {n}</button>",
+      "vite.config.js": "import {svelte} from '@sveltejs/vite-plugin-svelte';\nexport default {plugins:[svelte()]};\n",
+      "package.json": "{\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"dev\": \"vite\",\n    \"build\": \"vite build\"\n  },\n  \"dependencies\": {\n    \"svelte\": \"^5\",\n    \"vite\": \"^7\",\n    \"@sveltejs/vite-plugin-svelte\": \"^6\"\n  }\n}\n"
+    }
+  },
+  {
+    "id": "sveltekit",
+    "name": "SvelteKit",
+    "category": "Web",
+    "language": "Svelte",
+    "description": "Route, page shell and Kit integration.",
+    "build": "Node.js 22+, npm install and npm run dev",
+    "entry": "src/routes/+page.svelte",
+    "icon": "globe-outline",
+    "preview": false,
+    "runtime": "external",
+    "execution": false,
+    "manifests": [
+      "package.json"
+    ],
+    "files": {
+      "src/routes/+page.svelte": "<script>let n = $state(0);</script>\n<button onclick={() => n++}>Count {n}</button>\n",
+      "src/app.html": "<!doctype html><html lang=\"en\"><head>%sveltekit.head%</head><body><div>%sveltekit.body%</div></body></html>\n",
+      "vite.config.js": "import {sveltekit} from '@sveltejs/kit/vite';\nexport default {plugins:[sveltekit()]};\n",
+      "package.json": "{\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"dev\": \"vite\",\n    \"build\": \"vite build\"\n  },\n  \"dependencies\": {\n    \"svelte\": \"^5\",\n    \"vite\": \"^7\",\n    \"@sveltejs/vite-plugin-svelte\": \"^6\",\n    \"@sveltejs/kit\": \"^2\"\n  }\n}\n"
+    }
+  },
+  {
+    "id": "angular",
+    "name": "Angular",
+    "category": "Web",
+    "language": "TypeScript",
+    "description": "Standalone component and bootstrap.",
+    "build": "Import into an Angular CLI workspace",
+    "entry": "src/main.ts",
+    "icon": "logo-angular",
+    "preview": false,
+    "runtime": "external",
+    "execution": false,
+    "manifests": [],
+    "files": {
+      "src/main.ts": "import {Component} from '@angular/core';\nimport {bootstrapApplication} from '@angular/platform-browser';\n@Component({selector:'app-root',standalone:true,template:'<h1>Hello</h1>'})\nclass App {}\nbootstrapApplication(App);\n"
+    }
+  },
+  {
+    "id": "astro",
+    "name": "Astro",
+    "category": "Web",
+    "language": "Astro",
+    "description": "Static page with front matter.",
+    "build": "Node.js 22+, npm install and npm run dev",
+    "entry": "src/pages/index.astro",
+    "icon": "globe-outline",
+    "preview": false,
+    "runtime": "external",
+    "execution": false,
+    "manifests": [
+      "package.json"
+    ],
+    "files": {
+      "src/pages/index.astro": "---\nconst title = \"Hello\";\n---\n<h1>{title}</h1>\n",
+      "package.json": "{\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"dev\": \"astro dev\"\n  },\n  \"dependencies\": {\n    \"astro\": \"^5\"\n  }\n}\n"
+    }
+  },
+  {
+    "id": "node",
+    "name": "Node.js",
+    "category": "Backend",
+    "language": "JavaScript",
+    "description": "Local HTTP server using the standard library.",
+    "build": "Node.js 22+, npm install and npm run dev",
+    "entry": "server.js",
+    "icon": "logo-nodejs",
+    "preview": false,
+    "runtime": "external",
+    "execution": false,
+    "manifests": [
+      "package.json"
+    ],
+    "files": {
+      "server.js": "import {createServer} from 'node:http';\ncreateServer((req,res)=>res.end('Hello')).listen(3000,'127.0.0.1');\n",
+      "package.json": "{\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"dev\": \"node server.js\"\n  },\n  \"dependencies\": {}\n}\n"
+    }
+  },
+  {
+    "id": "express",
+    "name": "Express",
+    "category": "Backend",
+    "language": "JavaScript",
+    "description": "JSON health endpoint.",
+    "build": "Node.js 22+, npm install and npm run dev",
+    "entry": "src/server.js",
+    "icon": "logo-nodejs",
+    "preview": false,
+    "runtime": "external",
+    "execution": false,
+    "manifests": [
+      "package.json"
+    ],
+    "files": {
+      "src/server.js": "import express from 'express';\nconst app=express();\napp.get('/health',(_,res)=>res.json({ok:true}));\napp.listen(3000,'127.0.0.1');\n",
+      "package.json": "{\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"dev\": \"node src/server.js\"\n  },\n  \"dependencies\": {\n    \"express\": \"^5\"\n  }\n}\n"
+    }
+  },
+  {
+    "id": "nest",
+    "name": "NestJS",
+    "category": "Backend",
+    "language": "TypeScript",
+    "description": "Nest controller, module and bootstrap.",
+    "build": "Node.js 22+, npm install and npm run dev",
+    "entry": "src/main.ts",
+    "icon": "server-outline",
+    "preview": false,
+    "runtime": "external",
+    "execution": false,
+    "manifests": [
+      "package.json"
+    ],
+    "files": {
+      "src/main.ts": "import 'reflect-metadata';\nimport {Module,Controller,Get} from '@nestjs/common';\nimport {NestFactory} from '@nestjs/core';\n@Controller() class Home { @Get() hello(){ return 'Hello'; } }\n@Module({controllers:[Home]}) class App {}\nNestFactory.create(App).then(app=>app.listen(3000,'127.0.0.1'));\n",
+      "tsconfig.json": "{\"compilerOptions\":{\"module\":\"commonjs\",\"target\":\"ES2022\",\"experimentalDecorators\":true,\"emitDecoratorMetadata\":true}}",
+      "package.json": "{\n  \"private\": true,\n  \"type\": \"commonjs\",\n  \"scripts\": {\n    \"dev\": \"ts-node src/main.ts\"\n  },\n  \"dependencies\": {\n    \"@nestjs/common\": \"^11\",\n    \"@nestjs/core\": \"^11\",\n    \"@nestjs/platform-express\": \"^11\",\n    \"reflect-metadata\": \"^0.2\",\n    \"rxjs\": \"^7\",\n    \"typescript\": \"^5\",\n    \"ts-node\": \"^10\",\n    \"@types/node\": \"^22\"\n  }\n}\n"
+    }
+  },
+  {
+    "id": "fastapi",
+    "name": "FastAPI",
+    "category": "Backend",
+    "language": "Python",
+    "description": "Local HTTP endpoint and requirements.",
+    "build": "Python, pip install -r requirements.txt, uvicorn main:app",
+    "entry": "main.py",
+    "icon": "logo-python",
+    "preview": false,
+    "runtime": "external",
+    "execution": false,
+    "manifests": [
+      "requirements.txt"
+    ],
+    "files": {
+      "main.py": "from fastapi import FastAPI\n\napp = FastAPI()\n\n@app.get(\"/\")\ndef home():\n    return {\"hello\": \"world\"}\n",
+      "requirements.txt": "fastapi\nuvicorn\n"
+    }
+  },
+  {
+    "id": "flask",
+    "name": "Flask",
+    "category": "Backend",
+    "language": "Python",
+    "description": "Local HTTP endpoint and requirements.",
+    "build": "Python, pip install -r requirements.txt, flask --app main run",
+    "entry": "main.py",
+    "icon": "logo-python",
+    "preview": false,
+    "runtime": "external",
+    "execution": false,
+    "manifests": [
+      "requirements.txt"
+    ],
+    "files": {
+      "main.py": "from flask import Flask\n\napp = Flask(__name__)\n\n@app.get(\"/\")\ndef home():\n    return \"Hello\"\n",
+      "requirements.txt": "flask\n"
+    }
+  },
+  {
+    "id": "django",
+    "name": "Django",
+    "category": "Backend",
+    "language": "Python",
+    "description": "Local HTTP endpoint and requirements.",
+    "build": "Python, pip install -r requirements.txt, python main.py runserver",
+    "entry": "main.py",
+    "icon": "logo-python",
+    "preview": false,
+    "runtime": "external",
+    "execution": false,
+    "manifests": [
+      "requirements.txt"
+    ],
+    "files": {
+      "main.py": "import secrets, sys\nfrom django.conf import settings\nfrom django.core.management import execute_from_command_line\nfrom django.http import HttpResponse\nfrom django.urls import path\n\nsettings.configure(SECRET_KEY=secrets.token_urlsafe(), ROOT_URLCONF=__name__, ALLOWED_HOSTS=[\"localhost\", \"127.0.0.1\"])\nurlpatterns = [path(\"\", lambda request: HttpResponse(\"Hello\"))]\nif __name__ == \"__main__\":\n    execute_from_command_line(sys.argv)\n",
+      "requirements.txt": "django\n"
+    }
+  },
+  {
+    "id": "php-web",
+    "name": "PHP server",
+    "category": "Backend",
+    "language": "PHP",
+    "description": "Serve a PHP page from a public directory.",
+    "build": "PHP 8, php -S localhost:8000 -t public",
+    "entry": "public/index.php",
+    "icon": "server-outline",
+    "preview": false,
+    "runtime": "external",
+    "execution": false,
+    "manifests": [],
+    "files": {
+      "public/index.php": "<?php\necho \"Hello\";\n"
+    }
+  },
+  {
+    "id": "laravel",
+    "name": "Laravel",
+    "category": "Backend",
+    "language": "PHP",
+    "description": "Route and Blade view for an existing Laravel app.",
+    "build": "Laravel host project with Composer",
+    "entry": "routes/web.php",
+    "icon": "server-outline",
+    "preview": false,
+    "runtime": "external",
+    "execution": false,
+    "manifests": [],
+    "files": {
+      "routes/web.php": "<?php\nuse Illuminate\\Support\\Facades\\Route;\nRoute::view('/', 'home');\n",
+      "resources/views/home.blade.php": "<h1>Hello</h1>\n"
+    }
+  },
+  {
+    "id": "spring",
+    "name": "Spring Boot",
+    "category": "Backend",
+    "language": "Java",
+    "description": "Java REST controller with Maven dependencies.",
+    "build": "JDK 17, Maven, mvn spring-boot:run",
+    "entry": "src/main/java/demo/App.java",
+    "icon": "server-outline",
+    "preview": false,
+    "runtime": "external",
+    "execution": false,
+    "manifests": [
+      "pom.xml"
+    ],
+    "files": {
+      "src/main/java/demo/App.java": "package demo;\nimport org.springframework.boot.*;\nimport org.springframework.boot.autoconfigure.*;\nimport org.springframework.web.bind.annotation.*;\n@SpringBootApplication @RestController\npublic class App {\n  @GetMapping(\"/\") public String home(){ return \"Hello\"; }\n  public static void main(String[] args){ SpringApplication.run(App.class,args); }\n}\n",
+      "pom.xml": "<project><modelVersion>4.0.0</modelVersion><parent><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-parent</artifactId><version>3.5.6</version></parent><groupId>demo</groupId><artifactId>app</artifactId><version>1</version><dependencies><dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-web</artifactId></dependency></dependencies><build><plugins><plugin><groupId>org.springframework.boot</groupId><artifactId>spring-boot-maven-plugin</artifactId></plugin></plugins></build></project>\n"
+    }
+  },
+  {
+    "id": "aspnet",
+    "name": "ASP.NET Core",
+    "category": "Backend",
+    "language": "C#",
+    "description": "Minimal .NET web API.",
+    "build": ".NET 10 SDK, dotnet run",
+    "entry": "Program.cs",
+    "icon": "server-outline",
+    "preview": false,
+    "runtime": "external",
+    "execution": false,
+    "manifests": [
+      "App.csproj"
+    ],
+    "files": {
+      "Program.cs": "var app = WebApplication.CreateBuilder(args).Build();\napp.MapGet(\"/\", () => \"Hello\");\napp.Run();\n",
+      "App.csproj": "<Project Sdk=\"Microsoft.NET.Sdk.Web\"><PropertyGroup><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><OutputType>Exe</OutputType></PropertyGroup></Project>\n"
+    }
+  },
+  {
+    "id": "python",
+    "name": "Python",
+    "category": "Languages",
+    "language": "Python",
+    "description": "Console entry point in main.py.",
+    "build": "Python 3",
+    "entry": "main.py",
+    "icon": "logo-python",
+    "preview": false,
+    "runtime": "external",
+    "execution": false,
+    "manifests": [],
+    "files": {
+      "main.py": "def main() -> None:\n    print(\"Hello\")\n\nif __name__ == \"__main__\":\n    main()\n"
+    }
+  },
+  {
+    "id": "javascript",
+    "name": "JavaScript",
+    "category": "Languages",
+    "language": "JavaScript",
+    "description": "Console entry point in main.js.",
+    "build": "Node.js",
+    "entry": "main.js",
+    "icon": "logo-javascript",
+    "preview": false,
+    "runtime": "external",
+    "execution": false,
+    "manifests": [],
+    "files": {
+      "main.js": "console.log('Hello');\n"
+    }
+  },
+  {
+    "id": "typescript",
+    "name": "TypeScript",
+    "category": "Languages",
+    "language": "TypeScript",
+    "description": "Console entry point in main.ts.",
+    "build": "Node.js and tsc",
+    "entry": "main.ts",
+    "icon": "terminal-outline",
+    "preview": false,
+    "runtime": "external",
+    "execution": false,
+    "manifests": [
+      "package.json"
+    ],
+    "files": {
+      "main.ts": "const text:string = 'Hello';\nconsole.log(text);\n",
+      "package.json": "{\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"dev\": \"tsc main.ts && node main.js\"\n  },\n  \"dependencies\": {\n    \"typescript\": \"^5\"\n  }\n}\n"
+    }
+  },
+  {
+    "id": "c",
+    "name": "C",
+    "category": "Languages",
+    "language": "C",
+    "description": "Console entry point in main.c.",
+    "build": "C compiler",
+    "entry": "main.c",
+    "icon": "terminal-outline",
+    "preview": false,
+    "runtime": "external",
+    "execution": false,
+    "manifests": [],
+    "files": {
+      "main.c": "#include <stdio.h>\nint main(void) { puts(\"Hello\"); return 0; }\n"
+    }
+  },
+  {
+    "id": "cpp",
+    "name": "C++",
+    "category": "Languages",
+    "language": "C++",
+    "description": "Console entry point in main.cpp.",
+    "build": "C++17 compiler",
+    "entry": "main.cpp",
+    "icon": "terminal-outline",
+    "preview": false,
+    "runtime": "external",
+    "execution": false,
+    "manifests": [],
+    "files": {
+      "main.cpp": "#include <iostream>\nint main() { std::cout << \"Hello\\n\"; }\n"
+    }
+  },
+  {
+    "id": "csharp",
+    "name": "C#",
+    "category": "Languages",
+    "language": "C#",
+    "description": "Console entry point in Program.cs.",
+    "build": ".NET 10 SDK",
+    "entry": "Program.cs",
+    "icon": "terminal-outline",
+    "preview": false,
+    "runtime": "external",
+    "execution": false,
+    "manifests": [
+      "App.csproj"
+    ],
+    "files": {
+      "Program.cs": "Console.WriteLine(\"Hello\");\n",
+      "App.csproj": "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><OutputType>Exe</OutputType></PropertyGroup></Project>\n"
+    }
+  },
+  {
+    "id": "java",
+    "name": "Java",
+    "category": "Languages",
+    "language": "Java",
+    "description": "Console entry point in Main.java.",
+    "build": "JDK",
+    "entry": "Main.java",
+    "icon": "terminal-outline",
+    "preview": false,
+    "runtime": "external",
+    "execution": false,
+    "manifests": [],
+    "files": {
+      "Main.java": "public class Main { public static void main(String[] args) { System.out.println(\"Hello\"); } }\n"
+    }
+  },
+  {
+    "id": "kotlin",
+    "name": "Kotlin",
+    "category": "Languages",
+    "language": "Kotlin",
+    "description": "Console entry point in Main.kt.",
+    "build": "Kotlin/JVM compiler",
+    "entry": "Main.kt",
+    "icon": "terminal-outline",
+    "preview": false,
+    "runtime": "external",
+    "execution": false,
+    "manifests": [],
+    "files": {
+      "Main.kt": "fun main() = println(\"Hello\")\n"
+    }
+  },
+  {
+    "id": "swift",
+    "name": "Swift",
+    "category": "Languages",
+    "language": "Swift",
+    "description": "Console entry point in main.swift.",
+    "build": "Swift toolchain",
+    "entry": "main.swift",
+    "icon": "terminal-outline",
+    "preview": false,
+    "runtime": "external",
+    "execution": false,
+    "manifests": [],
+    "files": {
+      "main.swift": "print(\"Hello\")\n"
+    }
+  },
+  {
+    "id": "go",
+    "name": "Go",
+    "category": "Languages",
+    "language": "Go",
+    "description": "Console entry point in main.go.",
+    "build": "Go toolchain",
+    "entry": "main.go",
+    "icon": "terminal-outline",
+    "preview": false,
+    "runtime": "external",
+    "execution": false,
+    "manifests": [
+      "go.mod"
+    ],
+    "files": {
+      "main.go": "package main\n\nimport \"fmt\"\n\nfunc main() { fmt.Println(\"Hello\") }\n",
+      "go.mod": "module example.org/app\n\ngo 1.22\n"
+    }
+  },
+  {
+    "id": "rust",
+    "name": "Rust",
+    "category": "Languages",
+    "language": "Rust",
+    "description": "Console entry point in src/main.rs.",
+    "build": "Cargo",
+    "entry": "src/main.rs",
+    "icon": "terminal-outline",
+    "preview": false,
+    "runtime": "external",
+    "execution": false,
+    "manifests": [
+      "Cargo.toml"
+    ],
+    "files": {
+      "src/main.rs": "fn main() { println!(\"Hello\"); }\n",
+      "Cargo.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"
+    }
+  },
+  {
+    "id": "ruby",
+    "name": "Ruby",
+    "category": "Languages",
+    "language": "Ruby",
+    "description": "Console entry point in main.rb.",
+    "build": "Ruby",
+    "entry": "main.rb",
+    "icon": "terminal-outline",
+    "preview": false,
+    "runtime": "external",
+    "execution": false,
+    "manifests": [],
+    "files": {
+      "main.rb": "puts \"Hello\"\n"
+    }
+  },
+  {
+    "id": "php",
+    "name": "PHP",
+    "category": "Languages",
+    "language": "PHP",
+    "description": "Console entry point in main.php.",
+    "build": "PHP CLI",
+    "entry": "main.php",
+    "icon": "terminal-outline",
+    "preview": false,
+    "runtime": "external",
+    "execution": false,
+    "manifests": [],
+    "files": {
+      "main.php": "<?php\necho \"Hello\\n\";\n"
+    }
+  },
+  {
+    "id": "dart",
+    "name": "Dart",
+    "category": "Languages",
+    "language": "Dart",
+    "description": "Console entry point in main.dart.",
+    "build": "Dart SDK",
+    "entry": "main.dart",
+    "icon": "terminal-outline",
+    "preview": false,
+    "runtime": "external",
+    "execution": false,
+    "manifests": [],
+    "files": {
+      "main.dart": "void main() => print('Hello');\n"
+    }
+  },
+  {
+    "id": "lua",
+    "name": "Lua",
+    "category": "Languages",
+    "language": "Lua",
+    "description": "Console entry point in main.lua.",
+    "build": "Lua interpreter",
+    "entry": "main.lua",
+    "icon": "terminal-outline",
+    "preview": false,
+    "runtime": "external",
+    "execution": false,
+    "manifests": [],
+    "files": {
+      "main.lua": "print(\"Hello\")\n"
+    }
+  },
+  {
+    "id": "zig",
+    "name": "Zig",
+    "category": "Languages",
+    "language": "Zig",
+    "description": "Console entry point in main.zig.",
+    "build": "Zig compiler",
+    "entry": "main.zig",
+    "icon": "terminal-outline",
+    "preview": false,
+    "runtime": "external",
+    "execution": false,
+    "manifests": [],
+    "files": {
+      "main.zig": "const std = @import(\"std\");\npub fn main() void { std.debug.print(\"Hello\\n\", .{}); }\n"
+    }
+  },
+  {
+    "id": "elixir",
+    "name": "Elixir",
+    "category": "Languages",
+    "language": "Elixir",
+    "description": "Console entry point in main.exs.",
+    "build": "Elixir and Erlang",
+    "entry": "main.exs",
+    "icon": "terminal-outline",
+    "preview": false,
+    "runtime": "external",
+    "execution": false,
+    "manifests": [],
+    "files": {
+      "main.exs": "IO.puts(\"Hello\")\n"
+    }
+  },
+  {
+    "id": "sql",
+    "name": "SQL",
+    "category": "Data & scripts",
+    "language": "SQL",
+    "description": "Notes table and sample query.",
+    "build": "SQL database",
+    "entry": "schema.sql",
+    "icon": "terminal-outline",
+    "preview": false,
+    "runtime": "external",
+    "execution": false,
+    "manifests": [],
+    "files": {
+      "schema.sql": "CREATE TABLE notes (id INTEGER PRIMARY KEY, body VARCHAR(200));\nSELECT * FROM notes;\n"
+    }
+  },
+  {
+    "id": "sqlite",
+    "name": "SQLite",
+    "category": "Data & scripts",
+    "language": "SQLite",
+    "description": "Notes table and sample query.",
+    "build": "SQLite CLI",
+    "entry": "init.sql",
+    "icon": "terminal-outline",
+    "preview": false,
+    "runtime": "external",
+    "execution": false,
+    "manifests": [],
+    "files": {
+      "init.sql": "CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, body TEXT);\nINSERT INTO notes(body) VALUES ('Hello');\nSELECT * FROM notes;\n"
+    }
+  },
+  {
+    "id": "bash",
+    "name": "Bash",
+    "category": "Data & scripts",
+    "language": "Bash",
+    "description": "Console entry point in main.sh.",
+    "build": "Bash",
+    "entry": "main.sh",
+    "icon": "terminal-outline",
+    "preview": false,
+    "runtime": "external",
+    "execution": false,
+    "manifests": [],
+    "files": {
+      "main.sh": "#!/usr/bin/env bash\nset -eu\nprintf 'Hello\\n'\n"
+    }
+  },
+  {
+    "id": "powershell",
+    "name": "PowerShell",
+    "category": "Data & scripts",
+    "language": "PowerShell",
+    "description": "Console entry point in main.ps1.",
+    "build": "PowerShell",
+    "entry": "main.ps1",
+    "icon": "terminal-outline",
+    "preview": false,
+    "runtime": "external",
+    "execution": false,
+    "manifests": [],
+    "files": {
+      "main.ps1": "Write-Output 'Hello'\n"
+    }
+  },
+  {
+    "id": "flutter",
+    "name": "Flutter",
+    "category": "Mobile",
+    "language": "Dart",
+    "description": "Material home screen.",
+    "build": "Flutter SDK, flutter create . to add platform targets",
+    "entry": "lib/main.dart",
+    "icon": "phone-portrait-outline",
+    "preview": false,
+    "runtime": "external",
+    "execution": false,
+    "manifests": [
+      "pubspec.yaml"
+    ],
+    "files": {
+      "lib/main.dart": "import 'package:flutter/material.dart';\nvoid main()=>runApp(const MaterialApp(home: Scaffold(body:Center(child:Text('Hello')))));\n",
+      "pubspec.yaml": "name: clandev_demo\nenvironment:\n  sdk: '>=3.0.0 <4.0.0'\ndependencies:\n  flutter:\n    sdk: flutter\n"
+    }
+  },
+  {
+    "id": "react-native",
+    "name": "React Native",
+    "category": "Mobile",
+    "language": "JSX",
+    "description": "Root component for a native host.",
+    "build": "Import into a React Native or Expo project",
+    "entry": "App.jsx",
+    "icon": "logo-react",
+    "preview": false,
+    "runtime": "external",
+    "execution": false,
+    "manifests": [],
+    "files": {
+      "App.jsx": "import React from 'react';\nimport {View,Text} from 'react-native';\nexport default function App(){return <View style={{flex:1,justifyContent:'center'}}><Text>Hello</Text></View>}\n"
+    }
+  },
+  {
+    "id": "android",
+    "name": "Android Kotlin",
+    "category": "Mobile",
+    "language": "Kotlin",
+    "description": "Native Activity for an Android host.",
+    "build": "Android Studio project with Android SDK",
+    "entry": "app/src/main/java/demo/MainActivity.kt",
+    "icon": "logo-android",
+    "preview": false,
+    "runtime": "external",
+    "execution": false,
+    "manifests": [],
+    "files": {
+      "app/src/main/java/demo/MainActivity.kt": "package demo\nimport android.app.Activity\nimport android.os.Bundle\nimport android.widget.TextView\nclass MainActivity: Activity(){\n  override fun onCreate(state:Bundle?){\n    super.onCreate(state)\n    setContentView(TextView(this).apply { text=\"Hello\" })\n  }\n}\n"
+    }
+  },
+  {
+    "id": "swiftui",
+    "name": "SwiftUI",
+    "category": "Mobile",
+    "language": "Swift",
+    "description": "Native SwiftUI app entry.",
+    "build": "Xcode SwiftUI application target",
+    "entry": "DemoApp.swift",
+    "icon": "logo-apple",
+    "preview": false,
+    "runtime": "external",
+    "execution": false,
+    "manifests": [],
+    "files": {
+      "DemoApp.swift": "import SwiftUI\n@main struct DemoApp: App {\n    var body: some Scene { WindowGroup { Text(\"Hello\") } }\n}\n"
+    }
+  }
+]

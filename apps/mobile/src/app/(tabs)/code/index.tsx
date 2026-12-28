@@ -20,15 +20,8 @@ import { describeError } from '@/lib/errors';
 import { formatRelative } from '@/lib/format';
 import { useToast } from '@/store/toast';
 import { colors, fonts, radii } from '@/theme';
-import type { CodeProject } from '@/types/api';
-
-type StarterKey = 'blank' | 'web' | 'python';
-
-const STARTERS: { key: StarterKey; icon: keyof typeof Ionicons.glyphMap; titleKey: string; descKey: string }[] = [
-  { key: 'blank', icon: 'document-outline', titleKey: 'code.starterBlank', descKey: 'code.starterBlankDesc' },
-  { key: 'web', icon: 'globe-outline', titleKey: 'code.starterWeb', descKey: 'code.starterWebDesc' },
-  { key: 'python', icon: 'terminal-outline', titleKey: 'code.starterPython', descKey: 'code.starterPythonDesc' },
-];
+import type { CodeProject, Starter } from '@/types/api';
+import { useModelConfigs } from '@/hooks/useModelConfigs';
 
 export default function CodeProjectsScreen() {
   const { t } = useI18n();
@@ -44,7 +37,21 @@ export default function CodeProjectsScreen() {
 
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const [starter, setStarter] = useState<StarterKey>('web');
+  const [starter, setStarter] = useState('web');
+  const [templates,setTemplates]=useState<Starter[]>([]);
+  const [query,setQuery]=useState('');
+  const [category,setCategory]=useState('');
+  const [templateError,setTemplateError]=useState('');
+  const models=useModelConfigs();
+  const requestId=useRef('');
+  const selected=templates.find(item=>item.id===starter);
+  const filtered=templates.filter(item=>(!category || item.category===category) &&
+    [item.name,item.language,item.category,item.description].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
+  const loadTemplates=async ()=>{
+    setTemplateError('');
+    try { setTemplates(await codeApi.listTemplates()); }
+    catch(error){ setTemplateError(describeError(error,t)); }
+  };
   const [creating, setCreating] = useState(false);
   const creatingRef = useRef(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -76,14 +83,24 @@ export default function CodeProjectsScreen() {
     setName('');
     setDescription('');
     setStarter('web');
+    setCategory('');
+    setQuery('');
+    requestId.current=Date.now()+'-'+Math.random().toString(36).slice(2);
+    if (!templates.length) void loadTemplates();
+    void models.load();
     setFormError(null);
     setCreateOpen(true);
   };
 
   const createProject = async () => {
     if (creatingRef.current) return;
-    if (!name.trim()) {
-      setFormError(t('code.nameLabel'));
+    if (!selected) return;
+    if (!name.trim() || /[\x00-\x1f]/.test(name)) {
+      setFormError(t('code.nameError'));
+      return;
+    }
+    if (starter==='ai' && (!description.trim() || !models.selectedConfig)) {
+      setFormError(!description.trim() ? t('code.brief') : t('chat.errorNoConfig'));
       return;
     }
     creatingRef.current = true;
@@ -94,8 +111,18 @@ export default function CodeProjectsScreen() {
         name: name.trim(),
         description: description.trim(),
         template: starter,
+        request_id: requestId.current,
       });
       setCreateOpen(false);
+      if (starter==='ai' && models.selectedConfig) {
+        try {
+          await codeApi.createAgentRun(project.id,{prompt:description.trim(),model_config_id:models.selectedConfig.id});
+        } catch(error) {
+          showToast(t('code.created')+' '+describeError(error,t),'danger');
+          router.push({pathname:'/code/[id]',params:{id:project.id,brief:'1'}});
+          return;
+        }
+      }
       showToast(t('code.created'), 'success');
       router.push(`/code/${project.id}`);
     } catch (err) {
@@ -142,14 +169,14 @@ export default function CodeProjectsScreen() {
           />
         }
       >
-        <Button
+        {!loading && !error && projects.length>0 && <Button
           testID="new-project-button"
           label={t('code.newProject')}
           icon="add"
           onPress={openCreate}
           fullWidth
           style={{ marginBottom: 10 }}
-        />
+        />}
 
         {loading ? (
           <View style={{ gap: 7 }}>
@@ -176,7 +203,7 @@ export default function CodeProjectsScreen() {
             icon="code-slash-outline"
             title={t('code.emptyTitle')}
             body={t('code.emptyBody')}
-            action={<Button label={t('code.newProject')} icon="add" onPress={openCreate} fullWidth />}
+            action={<Button testID="new-project-button" label={t('code.newProject')} icon="add" onPress={openCreate} fullWidth />}
           />
         ) : (
           <View style={{ gap: 7 }}>
@@ -242,6 +269,7 @@ export default function CodeProjectsScreen() {
             label={creating ? t('code.creating') : t('code.create')}
             icon="add"
             loading={creating}
+            disabled={!selected}
             onPress={() => void createProject()}
             fullWidth
           />
@@ -263,37 +291,56 @@ export default function CodeProjectsScreen() {
           />
           <Input
             label={t('code.descriptionLabel')}
-            placeholder={t('code.descriptionPlaceholder')}
+            placeholder={t(starter==='ai'?'code.brief':'code.descriptionPlaceholder')}
             value={description}
             onChangeText={setDescription}
             multiline
-            optionalLabel={t('common.optional')}
+            optionalLabel={starter==='ai'?undefined:t('common.optional')}
             inputStyle={{ minHeight: 70 }}
             maxLength={2000}
           />
           <View>
             <AppText variant="smallMedium" style={{ marginBottom: 6 }}>
-              {t('code.starterLabel')}
+              {t('code.starterLabel')} · {selected?.name}
             </AppText>
             <View style={{ gap: 6 }}>
-              {STARTERS.map((item) => {
-                const active = starter === item.key;
+              {starter==='ai' && <>
+                <AppText variant="small">{models.error || t('code.brief')}</AppText>
+                {models.configs.map(model=><Button key={model.id} label={model.name}
+                  variant={model.id===models.selectedId?'primary':'secondary'} onPress={()=>models.select(model.id)}/>)}
+                {models.error && <Button label={t('common.retry')} onPress={()=>void models.load()}/>}
+              </>}
+              <Input value={query} onChangeText={setQuery} leftIcon="search" autoCapitalize="none"
+                accessibilityLabel={t('code.templateSearch')} placeholder={t('code.templateSearch')}/>
+              <ScrollView horizontal keyboardShouldPersistTaps="handled" showsHorizontalScrollIndicator={false} contentContainerStyle={{gap:6}}>
+                {['',...new Set(templates.map(item=>item.category))].map(cat=>
+                  <Button key={cat} label={cat || t('code.all')} variant={cat===category?'primary':'secondary'}
+                    onPress={()=>setCategory(cat)} style={{height:44}}/>)}
+              </ScrollView>
+              {templateError ? <>
+                <AppText color={colors.danger}>{templateError}</AppText>
+                <Button label={t('common.retry')} onPress={()=>void loadTemplates()}/>
+              </> : !templates.length ? <Skeleton height={60} width="100%" /> :
+                !filtered.length ? <AppText>{t('code.noMatches')}</AppText> : null}
+              {filtered.map((item) => {
+                const active = starter === item.id;
                 return (
                   <Pressable
-                    key={item.key}
-                    testID={`starter-${item.key}`}
+                    key={item.id}
+                    testID={`starter-${item.id}`}
                     accessibilityRole="radio"
                     accessibilityState={{ selected: active }}
-                    onPress={() => setStarter(item.key)}
+                    onPress={() => {setStarter(item.id); setFormError(null);}}
                     style={({ pressed }) => [styles.starterRow, active && styles.starterRowActive, pressed && { opacity: 0.82 }]}
                   >
                     <View style={[styles.starterIcon, active && { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder }]}>
-                      <Ionicons name={item.icon} size={16} color={active ? colors.primaryGlow : colors.textSecondary} />
+                      <Ionicons name={item.icon in Ionicons.glyphMap ? item.icon as keyof typeof Ionicons.glyphMap : 'code-slash-outline'} size={16} color={active ? colors.primaryGlow : colors.textSecondary} />
                     </View>
                     <View style={{ flex: 1 }}>
-                      <AppText variant="smallMedium">{t(item.titleKey)}</AppText>
+                      <AppText variant="smallMedium">{item.name}</AppText>
                       <AppText variant="small" color={colors.textSecondary} style={{ fontSize: 12, marginTop: 2 }}>
-                        {t(item.descKey)}
+                        {item.description} · {item.preview ? t('code.browser') : t('code.source')}
+                        {active ? '\n'+item.build : ''}
                       </AppText>
                     </View>
                     <Ionicons

@@ -1,12 +1,13 @@
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as ImagePicker from 'expo-image-picker';
+import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 import * as Sharing from 'expo-sharing';
 import { Platform } from 'react-native';
 
 import type { StoredFile, StoredFileKind } from '@/types/api';
 
-import { filesApi, resolveUrl } from './api';
+import { filesApi, resolveUrl, type UploadOptions } from './api';
 
 export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024; // 20 MB, mirrored by the backend.
 
@@ -77,43 +78,47 @@ export async function pickDocument(opts?: {
   }));
 }
 
-export async function pickImageFromLibrary(): Promise<PickedFile | null> {
-  const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-  if (!permission.granted) throw new Error('permission_denied');
+export async function releasePicked(uri:string) {
+  if (Platform.OS==='web' && uri.startsWith('blob:')) URL.revokeObjectURL(uri);
+  if (Platform.OS!=='web' && FileSystem.cacheDirectory && uri.startsWith(FileSystem.cacheDirectory)) {
+    await FileSystem.deleteAsync(uri,{idempotent:true});
+  }
+}
+
+async function normalizeImage(asset:ImagePicker.ImagePickerAsset):Promise<PickedFile> {
+  const {width,height,uri}=asset;
+  const resize = Math.max(width,height)>2048 ? [{resize:width>=height ? {width:2048} : {height:2048}}] : [];
+  const result = await manipulateAsync(uri,resize,{compress:0.87,format:SaveFormat.JPEG});
+  if (uri!==result.uri) await releasePicked(uri);
+  const info = Platform.OS==='web' ? null : await FileSystem.getInfoAsync(result.uri);
+  const name=(asset.fileName || 'photo-'+Date.now()).replace(/\.[^.]+$/,'')+'.jpg';
+  return {uri:result.uri,name,mimeType:'image/jpeg',size:info?.exists ? info.size : undefined};
+}
+
+export async function pickImageFromLibrary():Promise<PickedFile[]> {
   const result = await ImagePicker.launchImageLibraryAsync({
-    mediaTypes: ['images'],
-    allowsMultipleSelection: false,
-    quality: 0.9,
+    mediaTypes:['images'],allowsMultipleSelection:true,selectionLimit:6,quality:1,
   });
-  if (result.canceled || !result.assets?.length) return null;
-  const asset = result.assets[0];
-  const name = asset.fileName || `image-${Date.now()}.jpg`;
-  return {
-    uri: asset.uri,
-    name,
-    mimeType: asset.mimeType || mimeFromName(name, 'image/jpeg'),
-    size: asset.fileSize,
-    file: (asset as unknown as { file?: File }).file,
-  };
+  const picked:PickedFile[]=[];
+  try {
+    for (const asset of result.assets || []) picked.push(await normalizeImage(asset));
+    return picked;
+  } catch(error) {
+    await Promise.all(picked.map(file=>releasePicked(file.uri)));
+    throw error;
+  }
 }
 
-export async function takePhoto(): Promise<PickedFile | null> {
-  const permission = await ImagePicker.requestCameraPermissionsAsync();
-  if (!permission.granted) throw new Error('permission_denied');
-  const result = await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.9 });
-  if (result.canceled || !result.assets?.length) return null;
-  const asset = result.assets[0];
-  const name = asset.fileName || `photo-${Date.now()}.jpg`;
-  return {
-    uri: asset.uri,
-    name,
-    mimeType: asset.mimeType || mimeFromName(name, 'image/jpeg'),
-    size: asset.fileSize,
-    file: (asset as unknown as { file?: File }).file,
-  };
+export async function takePhoto(front=false):Promise<PickedFile | null> {
+  const permission=await ImagePicker.requestCameraPermissionsAsync();
+  if (!permission.granted) throw new Error(permission.canAskAgain?'permission_denied':'permission_blocked');
+  const result=await ImagePicker.launchCameraAsync({
+    mediaTypes:['images'],quality:1,cameraType:front ? ImagePicker.CameraType.front : ImagePicker.CameraType.back,
+  });
+  return result.assets?.[0] ? normalizeImage(result.assets[0]) : null;
 }
 
-export async function uploadPickedFile(picked: PickedFile, kind: StoredFileKind): Promise<StoredFile> {
+export async function uploadPickedFile(picked: PickedFile, kind: StoredFileKind, options?:UploadOptions): Promise<StoredFile> {
   const mimeType = picked.mimeType || mimeFromName(picked.name);
   const form = new FormData();
   if (Platform.OS === 'web') {
@@ -132,7 +137,7 @@ export async function uploadPickedFile(picked: PickedFile, kind: StoredFileKind)
       type: mimeType,
     } as unknown as Blob);
   }
-  return filesApi.uploadForm(form, kind);
+  return options ? filesApi.uploadWithProgress(form,kind,options) : filesApi.uploadForm(form, kind);
 }
 
 /** Download or share an exported file across web and native. */
@@ -164,5 +169,22 @@ export async function downloadOrShare(file: StoredFile): Promise<void> {
       mimeType: file.mime_type,
       dialogTitle: file.original_name,
     });
+  } else throw new Error('sharing_unavailable');
+}
+
+export async function shareSource(name: string, content: string) {
+  if (Platform.OS === 'web') {
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([content], { type:'text/plain;charset=utf-8' }));
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 5000);
+    return;
   }
+  if (!FileSystem.cacheDirectory || !await Sharing.isAvailableAsync()) throw new Error('sharing_unavailable');
+  const target = FileSystem.cacheDirectory + Date.now() + '-' + name.replace(/[^\w.-]/g,'_');
+  try {
+    await FileSystem.writeAsStringAsync(target,content);
+    await Sharing.shareAsync(target,{mimeType:'text/plain',dialogTitle:name});
+  } finally { await FileSystem.deleteAsync(target,{idempotent:true}); }
 }
