@@ -230,11 +230,11 @@ adb install -r android/app/build/outputs/apk/release/app-release.apk
 
 Jika muncul `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, periksa apakah versi yang sudah terpasang memakai sertifikat lain. Untuk `INSTALL_FAILED_VERSION_DOWNGRADE`, gunakan build dengan `versionCode` yang lebih tinggi. Hindari mencopot aplikasi sebelum mencadangkan data lokal.
 
-### Rilis Android 1.0.5
+### Rilis Android 1.0.6
 
-[Unduh APK Android ARM](https://github.com/clandestinedev/ClandevAgent/releases/download/v1.0.5/ClandevAgent-1.0.5-arm.apk) · [Catatan rilis dan checksum](https://github.com/clandestinedev/ClandevAgent/releases/tag/v1.0.5)
+[Unduh APK Android ARM](https://github.com/clandestinedev/ClandevAgent/releases/download/v1.0.6/ClandevAgent-1.0.6-arm.apk) · [Catatan rilis dan checksum](https://github.com/clandestinedev/ClandevAgent/releases/tag/v1.0.6)
 
-Buka APK di perangkat Android ARM dan pilih **Perbarui** jika versi lama masih terpasang. Paket `id.clandev.agent` memakai `versionCode` 6 dan sertifikat rilis yang sama dengan versi 1.0.4. Aplikasi memakai API HTTPS publik sehingga ponsel dapat terhubung lewat Wi-Fi atau data seluler.
+Buka APK di perangkat Android ARM dan pilih **Perbarui** jika versi lama masih terpasang. Paket `id.clandev.agent` memakai `versionCode` 7 dan sertifikat rilis yang sama dengan versi 1.0.5. Aplikasi memakai API HTTPS publik sehingga ponsel dapat terhubung lewat Wi-Fi atau data seluler.
 
 ---
 
