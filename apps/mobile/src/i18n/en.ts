@@ -792,7 +792,9 @@ export const en = {
     gemini: 'Gemini',
   },
   errors: {
-    network: 'Cannot reach the server. Check your connection and API URL.',
+    network: 'Cannot reach ClandevAgent. Check your internet connection and try again.',
+    apiUnavailable: 'ClandevAgent is temporarily unavailable. Please try again shortly.',
+    rateLimited: 'Too many requests. Wait one minute and try again.',
     timeout: 'The request timed out. Please try again.',
     unauthorized: 'Your session expired. Please sign in again.',
     forbidden: 'You do not have access to this resource.',

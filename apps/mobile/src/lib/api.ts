@@ -29,10 +29,15 @@ import type {
 
 import { tokenStore, type TokenPair } from './storage';
 
-const DEFAULT_URL =
+const DEV_URL =
   Platform.OS === 'android' ? 'http://10.0.2.2:8000/api/v1' : 'http://127.0.0.1:8000/api/v1';
 
-export const API_URL = (process.env.EXPO_PUBLIC_API_URL || DEFAULT_URL).replace(/\/+$/, '');
+// A local Expo .env must never redirect a release build to the developer's LAN.
+export const API_URL = __DEV__
+  ? (process.env.EXPO_PUBLIC_API_URL?.trim() || DEV_URL).replace(/\/+$/, '')
+  : 'https://agent-api.clandev.id/api/v1';
+
+const AUTH_TIMEOUT_MS = 25000;
 
 export class ApiError extends Error {
   status: number;
@@ -104,18 +109,17 @@ async function refreshTokens(): Promise<boolean> {
   if (!current?.refreshToken) return false;
   refreshInFlight = (async () => {
     try {
-      const response = await fetch(`${API_URL}/auth/refresh`, {
+      const data = await request<AuthResponse>('/auth/refresh', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ refresh_token: current.refreshToken }),
+        auth: false,
+        body: { refresh_token: current.refreshToken },
       });
-      if (!response.ok) return false;
-      const data = (await response.json()) as AuthResponse;
       tokens = { accessToken: data.access_token, refreshToken: data.refresh_token };
       await tokenStore.set(tokens);
       return true;
-    } catch {
-      return false;
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) return false;
+      throw error;
     } finally {
       refreshInFlight = null;
     }
@@ -138,7 +142,7 @@ interface RequestOptions {
 }
 
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { method = 'GET', body, auth = true, timeoutMs = 180000, signal } = options;
+  const { method = 'GET', body, auth = true, timeoutMs = path.startsWith('/auth/') ? AUTH_TIMEOUT_MS : 180000, signal } = options;
   const isForm = typeof FormData !== 'undefined' && body instanceof FormData;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -168,6 +172,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
         }
       }
     } catch (error) {
+      if (error instanceof ApiError) throw error;
       if ((error as Error)?.name === 'AbortError') {
         if (signal?.aborted) throw new ApiError(0, 'aborted', 'Request cancelled');
         throw new ApiError(0, 'timeout', 'Request timed out');
@@ -243,6 +248,7 @@ export async function streamRequest(path: string, body: unknown, options: Stream
       }
     }
   } catch (error) {
+    if (error instanceof ApiError) throw error;
     if ((error as Error)?.name === 'AbortError') throw new ApiError(0, 'aborted', 'Generation stopped');
     throw new ApiError(0, 'network', 'Network request failed');
   }
@@ -299,6 +305,7 @@ export async function streamGet(
       else unauthorizedHandler?.();
     }
   } catch (error) {
+    if (error instanceof ApiError) throw error;
     if ((error as Error)?.name === 'AbortError') throw new ApiError(0, 'aborted', 'Stream stopped');
     throw new ApiError(0, 'network', 'Network request failed');
   }

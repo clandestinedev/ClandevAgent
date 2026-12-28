@@ -1,0 +1,34 @@
+{
+  "name": "clandevagent-api",
+  "main": "worker.js",
+  "compatibility_date": "2026-08-01",
+  "compatibility_flags": ["nodejs_compat", "fetch_redirect_error"],
+  "ai": { "binding": "AI" },
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [
+    { "pattern": "agent-api.clandev.id", "custom_domain": true }
+  ],
+  "d1_databases": [
+    { "binding": "DB", "database_name": "clandevagent", "database_id": "51567b6c-a085-43e7-9e75-c7e2a92ede75" }
+  ],
+  "durable_objects": {
+    "bindings": [
+      { "name": "ACCOUNTS", "class_name": "Accounts" },
+      { "name": "WORKSPACES", "class_name": "Workspace" }
+    ]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Accounts", "Workspace"] }],
+  "vpc_services": [
+    { "binding": "API", "service_id": "01a2ba94-5d43-7ea2-ac07-1ced8eb47a18" }
+  ],
+  "ratelimits": [
+    { "name": "AUTH_LIMIT", "namespace_id": "8620451", "simple": { "limit": 20, "period": 60 } }
+  ],
+  "triggers": { "crons": ["17 18 * * *"] },
+  "vars": {
+    "EMAIL_FROM": "noreply@clandestinehq.com",
+    "DEFAULT_AI_BASE_URL": "https://api.tokenrouter.com/v1",
+    "DEFAULT_AI_MODEL_ID": "deepseek/deepseek-v4.1-flash-1214-free"
+  }
+}

@@ -794,7 +794,9 @@ export const id: TranslationTree = {
     gemini: 'Gemini',
   },
   errors: {
-    network: 'Tidak bisa terhubung ke server. Periksa koneksi dan URL API.',
+    network: 'Tidak bisa terhubung ke ClandevAgent. Periksa koneksi internet lalu coba lagi.',
+    apiUnavailable: 'Server ClandevAgent sementara tidak tersedia. Coba lagi sebentar lagi.',
+    rateLimited: 'Terlalu banyak permintaan. Tunggu satu menit lalu coba lagi.',
     timeout: 'Permintaan habis waktu. Coba lagi.',
     unauthorized: 'Sesi berakhir. Silakan masuk lagi.',
     forbidden: 'Kamu tidak punya akses ke resource ini.',

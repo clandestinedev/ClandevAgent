@@ -1,0 +1,16 @@
+[Unit]
+Description=ClandevAgent PostgreSQL
+
+[Service]
+Type=notify
+ExecStart=/usr/bin/postgres -D %h/.local/share/clandevagent/postgres -h 127.0.0.1 -p 55432 -k %h/.local/share/clandevagent
+KillSignal=SIGINT
+KillMode=mixed
+TimeoutSec=120
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+UMask=0077
+
+[Install]
+WantedBy=default.target

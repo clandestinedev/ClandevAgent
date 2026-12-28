@@ -1,0 +1,19 @@
+[Unit]
+Description=ClandevAgent FastAPI
+Wants=clandevagent-postgres.service
+After=clandevagent-postgres.service
+
+[Service]
+WorkingDirectory=%h/ClandevAgents/apps/backend
+Environment=APP_ENV=production CODE_RUNNER_ENABLED=false ALLOW_PRIVATE_AI_ENDPOINTS=false
+Environment=CORS_ORIGINS=https://clandev.id
+Environment=API_HOST=127.0.0.1
+ExecStartPre=%h/ClandevAgents/apps/backend/.venv/bin/python -m alembic upgrade head
+ExecStart=%h/ClandevAgents/apps/backend/.venv/bin/python -m uvicorn app.main:app --host ${API_HOST} --port 8000 --no-access-log
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+UMask=0077
+
+[Install]
+WantedBy=default.target

@@ -5,7 +5,8 @@ import hashlib
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field
+from cryptography.fernet import Fernet
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEV_JWT_SECRET = "dev-only-insecure-secret-change-me"
@@ -25,7 +26,7 @@ class Settings(BaseSettings):
     refresh_token_expire_days: int = 30
 
     # Fernet key (urlsafe base64, 32 bytes). If empty in non-production, a key is derived from jwt_secret.
-    encryption_key: str = ""
+    encryption_key: str = Field(default="", validation_alias=AliasChoices("APP_ENCRYPTION_KEY", "encryption_key"))
 
     # Login with Gmail: one-time codes are delivered through Resend.
     resend_api_key: str = ""
@@ -128,6 +129,11 @@ class Settings(BaseSettings):
             problems.append("JWT_SECRET must be a strong random value in production")
         if not self.encryption_key:
             problems.append("APP_ENCRYPTION_KEY must be set in production")
+        else:
+            try:
+                Fernet(self.encryption_key)
+            except (ValueError, TypeError):
+                problems.append("APP_ENCRYPTION_KEY must be a valid Fernet key")
         if not self.resend_configured:
             problems.append("RESEND_API_KEY and EMAIL_FROM must be set in production (Gmail OTP login uses Resend)")
         if self.allow_private_ai_endpoints:

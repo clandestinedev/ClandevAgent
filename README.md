@@ -1,6 +1,8 @@
 # ClandevAgent
 
-Workspace AI pribadi untuk **Android & iOS** (React Native + Expo + TypeScript) dengan backend **FastAPI + PostgreSQL**. Fitur utama: streaming chat multi-provider, model gratis bawaan untuk semua user, Drop Doc, Custom Doc, Code Workspace dengan Code Agent event-driven, Memory, Custom AI, Personalization, dan Bahasa Indonesia/English.
+[Unduh untuk Android](https://clandev.id/id/products/clandevagent) · [GitHub Releases](https://github.com/clandestinedev/ClandevAgent/releases/latest)
+
+Workspace AI pribadi untuk **Android & iOS** (React Native + Expo + TypeScript). API publik berjalan di **Cloudflare Workers, D1, dan Durable Objects**. FastAPI dan PostgreSQL tetap tersedia untuk pengembangan lokal. Aplikasi mendukung streaming chat multi-provider, model gratis bawaan untuk semua user, Drop Doc, Custom Doc, Code Workspace dengan Code Agent event-driven, Memory, Custom AI, Personalization, dan Bahasa Indonesia/English.
 
 > Registrasi dan login satu-satunya memakai **email**: pendaftaran email + password + kode verifikasi 6 digit via **Resend**, lalu login dengan email + password (atau kode email). Tidak ada Google OAuth, tidak ada login developer, tidak ada data/akun demo, dan tidak ada seed data di repo ini.
 
@@ -11,8 +13,8 @@ Workspace AI pribadi untuk **Android & iOS** (React Native + Expo + TypeScript) 
 | Area | Implementasi |
 |---|---|
 | **Design system** | Dark premium: `#0B0B0F` background, `#16161E` surface, `#20202B` elevated, `#8B5CF6` primary, `#B49AFF` glow, `#F5F3FF` text, `#A5A1B5` secondary, `#30303D` border. Font Inter + JetBrains Mono, radius 12–14, padding 13. Logo resmi Clandev dari SVG inline `https://clandev.id` di `apps/mobile/src/components/ui/Logo.tsx` dan `assets/brand/clandev-mark.svg`. |
-| **Auth** | Splash → Login/Daftar dengan email → workspace. Registrasi memakai email + password; password di-hash scrypt (salt acak) dan disimpan setelah kode verifikasi 6 digit via Resend (`POST /auth/register/request` → `POST /auth/register/verify`). Login memakai `POST /auth/login` (email + password); login dengan kode email tetap tersedia untuk akun lama (`POST /auth/email/request` → `POST /auth/email/verify`). Kode disimpan sebagai hash HMAC-SHA256, sekali pakai, berlaku 10 menit, cooldown kirim ulang 60 detik, maksimum 5 percobaan salah. Access JWT 30 menit + refresh token opaque 30 hari yang dirotasi setiap refresh, disimpan sebagai hash di `auth_sessions`, dicabut saat logout. Token mobile di `expo-secure-store` (web: `localStorage`). Semua query difilter `user_id`; data pengguna lama dipertahankan. |
-| **Model gratis bawaan** | Setiap user yang login otomatis mendapat satu konfigurasi model server-managed bernama **Clandev Free** (`deepseek/deepseek-v4.1-flash-1214-free`, provider OpenAI-compatible) tanpa perlu memasukkan API key. Kredensial hanya ada di `apps/backend/.env` (`DEFAULT_AI_*`), dienkripsi Fernet per user di database, tidak pernah dikembalikan API, dan tidak bisa diedit/dihapus user. User tetap bisa menambah Custom AI sendiri. |
+| **Auth** | Splash → Login/Daftar dengan email → workspace. Registrasi memakai email + password; password di-hash scrypt (salt acak) dan disimpan setelah kode verifikasi 6 digit via Resend (`POST /auth/register/request` → `POST /auth/register/verify`). Login memakai `POST /auth/login` (email + password); login dengan kode email tetap tersedia untuk akun lama (`POST /auth/email/request` → `POST /auth/email/verify`). Kode disimpan sebagai hash HMAC-SHA256, sekali pakai, berlaku 10 menit, cooldown kirim ulang 60 detik, maksimum 5 percobaan salah. Access token berlaku 30 menit dan refresh token 30 hari. Worker menyimpan hash kedua token di D1. FastAPI lokal menggunakan JWT untuk access token. Refresh memperbarui pasangan token dan logout mencabut sesi. Token mobile di `expo-secure-store` (web: `localStorage`). Worker menyimpan data setiap akun di Durable Object terpisah. |
+| **Model gratis bawaan** | Setiap user yang login otomatis mendapat satu konfigurasi model server-managed bernama **Clandev Free** (`deepseek/deepseek-v4.1-flash-1214-free`, provider OpenAI-compatible) tanpa perlu memasukkan API key. Kunci model bawaan disimpan di Worker Secrets untuk produksi dan `apps/backend/.env` untuk pengembangan lokal. Workers AI menjadi cadangan jika penyedia utama gagal sebelum mengirim teks. User tetap bisa menambah Custom AI sendiri. |
 | **Chat** | New Chat minimalis, riwayat + pencarian, streaming SSE, Stop, regenerate, upload gambar/dokumen (PDF, DOCX, TXT, CSV, XLSX), Markdown + code block + copy, Sources (web search), pembuatan gambar, pemilih model. |
 | **Custom AI** | Banyak konfigurasi per user: nama, provider (OpenAI-compatible/Anthropic/Gemini), base URL, API key, model ID, kemampuan (`streaming`, `vision`, `web_search`, `image_generation`, `code`, `agent_tools`), test connection, edit, delete. Base URL divalidasi anti-SSRF. |
 | **Drop Doc** | Upload sumber → pilih template Custom Doc → AI membaca struktur → mapping per blok → `needs_input` ditandai → pratinjau/edit → export DOCX/PDF. |
@@ -50,7 +52,7 @@ ClandevAgents/
 │   │   │   ├── 8f3a1c7d2b90_builtin_free_model.py   # ai_configs.is_system
 │   │   │   ├── d2b7e4a91c63_email_otp_login.py      # email_login_codes + google_sub nullable
 │   │   │   └── f4c8a2d6e1b7_email_password_registration.py  # password_hash + purpose/password_hash OTP
-│   │   ├── tests/                   # 55 integration/unit tests + fake provider lokal (khusus test)
+│   │   ├── tests/                   # Integration/unit tests + fake provider lokal (khusus test)
 │   │   ├── .env.example
 │   │   ├── requirements.txt
 │   │   └── alembic.ini
@@ -145,7 +147,11 @@ npx expo start --web --port 8081
 
 - Web/simulator: `EXPO_PUBLIC_API_URL=http://127.0.0.1:8000/api/v1`.
 - Emulator Android: `http://10.0.2.2:8000/api/v1`.
-- Perangkat fisik: `http://<IP-LAN-backend>:8000/api/v1` (jaringan sama) atau backend HTTPS publik. Build rilis Android sudah mengizinkan HTTP lokal lewat plugin `expo-build-properties` (`usesCleartextTraffic`); gunakan HTTPS untuk produksi.
+- Saat pengembangan, perangkat fisik bisa memakai `http://<IP-LAN-backend>:8000/api/v1` di jaringan yang sama atau URL HTTPS publik.
+- Mulai versi 1.0.5, build rilis memakai `https://agent-api.clandev.id/api/v1`. Variabel `EXPO_PUBLIC_API_URL` hanya berlaku saat pengembangan. Rilis Android menolak HTTP tanpa TLS. Perbarui APK lama agar alamat LAN yang tertanam ikut berubah.
+- Jika koneksi gagal saat membuka aplikasi, pilih **Coba lagi** untuk memulihkan sesi. Kegagalan jaringan saat memperbarui token tidak menghapus sesi.
+
+Implementasi Cloudflare Workers di `deploy/cloudflare` memakai D1 dan Durable Objects. Jalankan `npm --prefix deploy/cloudflare test` untuk menguji API di Miniflare. Lihat [panduan pengoperasian backend](deploy/README.md) untuk memeriksa versi yang aktif di domain, konfigurasi layanan, dan langkah peralihan dari FastAPI.
 
 ### 4.4 Keyboard & layout Android
 
@@ -194,7 +200,7 @@ Catatan deployment saat ini: API key Resend yang tersedia di environment build d
 
 ### Build lokal
 
-Siapkan `JAVA_HOME`, `ANDROID_HOME`, dan URL backend di `apps/mobile/.env`. Ekspor empat variabel berikut dari konfigurasi lokal di luar repo.
+Siapkan `JAVA_HOME` dan `ANDROID_HOME`. Ekspor empat variabel berikut dari konfigurasi lokal di luar repo.
 
 - `CLANDEVAGENT_KEYSTORE_FILE` berisi path absolut ke keystore rilis.
 - `CLANDEVAGENT_KEYSTORE_PASSWORD`, `CLANDEVAGENT_KEY_ALIAS`, dan `CLANDEVAGENT_KEY_PASSWORD` harus sesuai dengan kunci rilis sebelumnya.
@@ -210,7 +216,7 @@ npx expo prebuild --platform android --clean --no-install
 npm run apk:verify
 ```
 
-APK ada di `apps/mobile/android/app/build/outputs/apk/release/app-release.apk`. Pengaturan `useLegacyPackaging` mengompresi library native sehingga Android mengekstraknya saat instalasi. Verifikasi memeriksa sertifikat rilis, alignment, manifest, versi dan kedua ABI ARM, lalu mencetak SHA-256 file.
+APK ada di `apps/mobile/android/app/build/outputs/apk/release/app-release.apk`. Pengaturan `useLegacyPackaging` mengompresi library native sehingga Android mengekstraknya saat instalasi. Verifikasi memeriksa sertifikat rilis, alignment, manifest, versi, kedua ABI ARM, dan alamat HTTPS API, lalu mencetak SHA-256 file.
 
 Untuk APK yang lebih kecil khusus HP ARM, gunakan `-PreactNativeArchitectures=arm64-v8a,armeabi-v7a`. Untuk memeriksa salinan APK dari perangkat, jalankan `npm run apk:verify -- /path/ke/file.apk` dari `apps/mobile`.
 
@@ -224,14 +230,11 @@ adb install -r android/app/build/outputs/apk/release/app-release.apk
 
 Jika muncul `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, periksa apakah versi yang sudah terpasang memakai sertifikat lain. Untuk `INSTALL_FAILED_VERSION_DOWNGRADE`, gunakan build dengan `versionCode` yang lebih tinggi. Hindari mencopot aplikasi sebelum mencadangkan data lokal.
 
-### Rilis 1.0.3 di GitHub
+### Rilis Android 1.0.5
 
-- Repo: `https://github.com/clandestinedev/ClandevAgent`
-- APK: lihat tab **Releases** repo tersebut (asset `ClandevAgent-1.0.3.apk`).
-- Spesifikasi hasil build: `id.clandev.agent`, versionName `1.0.3`, versionCode `4`, targetSdk 36, minSdk 24, ABI universal ARM `arm64-v8a` + `armeabi-v7a`, ditandatangani APK Signature Scheme v1+v2+v3 (release key lokal di luar repo).
-- SHA-1 sertifikat signing: `8A:A8:E1:27:06:CC:D5:4D:02:7B:E0:13:52:42:C9:AE:FB:72:0F:E9`.
-- SHA-256 file APK: `8a38f2425efd6ea010c2c13d5dede967c1a311d9d8ca234d64a4547db677ec26` (60.473.772 byte).
-- APK dibangun dengan `EXPO_PUBLIC_API_URL=http://192.168.45.154:8000/api/v1` (backend lokal di LAN yang sama saat build). Registrasi/login memakai email + password + kode verifikasi via Resend; pastikan backend dapat dijangkau dari perangkat dan `RESEND_API_KEY`/`EMAIL_FROM` di backend valid.
+[Unduh APK Android ARM](https://github.com/clandestinedev/ClandevAgent/releases/download/v1.0.5/ClandevAgent-1.0.5-arm.apk) · [Catatan rilis dan checksum](https://github.com/clandestinedev/ClandevAgent/releases/tag/v1.0.5)
+
+Buka APK di perangkat Android ARM dan pilih **Perbarui** jika versi lama masih terpasang. Paket `id.clandev.agent` memakai `versionCode` 6 dan sertifikat rilis yang sama dengan versi 1.0.4. Aplikasi memakai API HTTPS publik sehingga ponsel dapat terhubung lewat Wi-Fi atau data seluler.
 
 ---
 
@@ -244,7 +247,7 @@ cd apps/backend
 .venv/bin/pytest
 ```
 
-Status saat rilis ini: **55 passed**. Test memakai PostgreSQL test nyata (`clandevagent_test`) dan fake provider HTTP/SSE lokal di `tests/fake_provider.py` (hanya untuk test, bukan bagian alur produksi). Helper `login_user()` di `tests/conftest.py` membuat user + sesi langsung di database test lalu memakai token JWT asli; tidak ada endpoint login developer. Test mencakup:
+Sebanyak **58 tes** lulus pada versi 1.0.5. Test memakai PostgreSQL test nyata (`clandevagent_test`) dan fake provider HTTP/SSE lokal di `tests/fake_provider.py` (hanya untuk test, bukan bagian alur produksi). Helper `login_user()` di `tests/conftest.py` membuat user + sesi langsung di database test lalu memakai token JWT asli; tidak ada endpoint login developer. Test mencakup:
 
 - Auth: registrasi email + password + kode verifikasi (hash scrypt, kode HMAC, single-use, expiry, batas percobaan, rate limit/cooldown), login email + password, upgrade akun OTP lama tanpa kehilangan data, OTP email request/verify, rotasi refresh token, revoke saat logout, isolasi data antar-user, endpoint `/auth/google` dan `/auth/dev` sudah tidak ada.
 - Keamanan: validasi base URL anti-SSRF, redaksi secret di log (termasuk API key Resend `re_...`), dan production safety check (wajib `RESEND_API_KEY`/`EMAIL_FROM`, `APP_ENCRYPTION_KEY`, `DEFAULT_AI_*`).
@@ -271,6 +274,18 @@ Status: `tsc --noEmit` lulus dan `expo export --platform web` sukses.
 - Chat: saat keyboard terbuka composer terlihat di atas keyboard (EditText bottom `1488`, send button bottom `1486`, tools row bottom `1586`, keyboard top `1625`), tab bar `Drop Doc`/`Settings` tersembunyi sementara dan kembali setelah keyboard ditutup.
 - Kirim pesan `Halo e2e chat` dari keyboard terbuka berhasil dan balasan asisten streaming muncul.
 
+### Verifikasi Cloudflare Workers pada 28 Desember 2026
+
+- Semua 18 tes Worker lulus. Uji produksi di `agent-api.clandev.id` mencakup login dengan akun sementara, rotasi token, pemuatan ulang riwayat, respons chat bertahap, dan pembuatan proyek web. Akun uji dihapus setelah pemeriksaan.
+- Saat tunnel laptop dihentikan, `/api/v1/health` tetap menjawab HTTP 200 dengan D1 dan Durable Objects. Login untuk alamat uji yang belum terdaftar menghasilkan HTTP 401. Tunnel diaktifkan kembali untuk unduhan APK.
+- Resend menerima permintaan OTP untuk alamat simulasi. Penerimaan di kotak masuk fisik belum diuji dalam rilis ini.
+
+### Build dan verifikasi APK 1.0.5
+
+- APK ARM `id.clandev.agent` memakai `versionCode` 6, ABI `arm64-v8a` dan `armeabi-v7a`, serta sertifikat rilis yang sama dengan APK 1.0.4. Verifikasi tanda tangan v1, v2, v3 dan alignment lulus.
+- Bundle memakai `https://agent-api.clandev.id/api/v1`. Uji HTTP melalui domain mengembalikan 200 untuk pemeriksaan database dan 401 untuk login dengan akun uji yang tidak terdaftar.
+- SHA-256 berkas lokal `ClandevAgent-1.0.5-arm.apk` berukuran 33.186.264 byte adalah `45cd8014e479369960282650c4b1cac7915992420c3a259cb321dc0081ec0718`.
+
 ### Build & verifikasi APK 1.0.4
 
 - Build lokal untuk `id.clandev.agent` memakai `versionCode` 5, minSdk 24, targetSdk 36 dan sertifikat yang sama dengan rilis 1.0.3.
@@ -287,10 +302,11 @@ Status: `tsc --noEmit` lulus dan `expo export --platform web` sukses.
 ### Belum diuji / butuh lingkungan tambahan
 
 - **Verifikasi kode OTP langsung dari inbox email nyata** (pengiriman email OTP nyata ke alamat Gmail pengguna sudah diterima Resend `200`, dan alur registrasi + verifikasi diuji di emulator memakai email capture; kode belum dibaca manual dari inbox Gmail untuk login di perangkat fisik). API key Resend yang tersedia saat build di-scope ke domain `clandestinehq.com`, sehingga pengirim aktif `noreply@clandestinehq.com`; untuk pengirim `noreply@clandev.id` diperlukan API key Resend yang di-scope ke domain `clandev.id`.
-- **Instalasi & login pada perangkat Android fisik** (APK release sudah ditandatangani dan diuji end-to-end di emulator Android 15 AOSP ATD x86_64; tidak ada perangkat `adb` fisik yang terhubung di lingkungan build).
+- **Instalasi dan login versi 1.0.5 pada perangkat Android fisik**. Versi 1.0.4 sudah terpasang di TECNO melalui USB. Saat build 1.0.5, perangkat tidak terhubung ke ADB.
 - **Build iOS** (butuh macOS/Xcode + Apple signing).
 - **Provider AI eksternal** dengan API key produksi user; adapter OpenAI-compatible/Anthropic/Gemini diuji lewat fake provider HTTP/SSE. Model default gratis sudah diuji manual terhadap endpoint publik `api.tokenrouter.com` (streaming 200) dan lewat fake provider pada test otomatis.
-- **Web search Tavily**, **S3/MinIO**, **runtime Docker** (butuh layanan/kredensial nyata).
+- **Pencarian web** masih memerlukan kunci Tavily yang valid. Layanan mengembalikan HTTP 401 pada pengujian 28 Desember 2026.
+- **S3/MinIO dan runtime Docker** memerlukan lingkungan lokal yang sesuai.
 
 ---
 

@@ -1,11 +1,34 @@
 from __future__ import annotations
 
+import os
 import re
+import secrets
 import subprocess
+import time
 
 import httpx
 
 from tests.conftest import _query_test_db, create_openai_config, login_user
+
+
+async def test_android_download_requires_current_ticket(client: httpx.AsyncClient):
+    from app.api.routes.android import update_path
+
+    ticket = secrets.token_urlsafe(32)
+    path = update_path(ticket)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"apk-test")
+    url = "/android/ClandevAgent.apk"
+    assert (await client.get(url)).status_code == 404
+    assert (await client.get(url, params={"ticket": secrets.token_urlsafe(32)})).status_code == 404
+    params = {"ticket": ticket}
+    download = await client.get(url, params=params)
+    assert download.content == b"apk-test"
+    assert "no-store" in download.headers["cache-control"]
+    assert (await client.head(url, params=params)).headers["content-length"] == "8"
+    expired = time.time() - 86401
+    os.utime(path, (expired, expired))
+    assert (await client.get(url, params=params)).status_code == 404
 
 
 async def test_health_and_auth_required(client: httpx.AsyncClient):

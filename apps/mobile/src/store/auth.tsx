@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
+  ApiError,
   authApi,
   getApiTokens,
   setApiTokens,
@@ -9,12 +10,13 @@ import {
 import { prefStore, tokenStore } from '@/lib/storage';
 import type { AuthResponse, Locale, User } from '@/types/api';
 
-type AuthStatus = 'loading' | 'authenticated' | 'unauthenticated';
+type AuthStatus = 'loading' | 'offline' | 'authenticated' | 'unauthenticated';
 
 interface AuthContextValue {
   status: AuthStatus;
   user: User | null;
   locale: Locale;
+  retrySession: () => void;
   signInWithEmailCode: (email: string, code: string) => Promise<void>;
   signInWithPassword: (email: string, password: string) => Promise<void>;
   signUpWithEmailCode: (email: string, code: string) => Promise<void>;
@@ -71,7 +73,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setStatus('unauthenticated');
   }, []);
 
+  const retrySession = useCallback(() => setStatus('loading'), []);
+
   useEffect(() => {
+    if (status !== 'loading') return;
     let active = true;
     (async () => {
       const [savedLocale, tokens] = await Promise.all([prefStore.get('locale'), tokenStore.get()]);
@@ -95,27 +100,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setUser(me);
         applyLocale(me.locale);
         setStatus('authenticated');
-      } catch {
+      } catch (error) {
         if (!active) return;
-        setApiTokens(null);
-        await tokenStore.clear();
-        setStatus('unauthenticated');
+        if (error instanceof ApiError && error.status === 401) {
+          // The refresh handler clears a rejected session.
+          if (getApiTokens()) await clearSession();
+        } else {
+          setStatus('offline');
+        }
       }
     })();
     return () => {
       active = false;
     };
-  }, [applyLocale]);
+  }, [applyLocale, clearSession, status]);
 
   useEffect(() => {
-    setUnauthorizedHandler(() => {
-      setApiTokens(null);
-      void tokenStore.clear();
-      setUser(null);
-      setStatus('unauthenticated');
-    });
+    setUnauthorizedHandler(clearSession);
     return () => setUnauthorizedHandler(null);
-  }, []);
+  }, [clearSession]);
 
   const signInWithEmailCode = useCallback(
     async (email: string, code: string) => {
@@ -188,6 +191,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       status,
       user,
       locale,
+      retrySession,
       signInWithEmailCode,
       signInWithPassword,
       signUpWithEmailCode,
@@ -200,6 +204,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       status,
       user,
       locale,
+      retrySession,
       signInWithEmailCode,
       signInWithPassword,
       signUpWithEmailCode,

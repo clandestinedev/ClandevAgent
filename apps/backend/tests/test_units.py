@@ -100,6 +100,32 @@ def test_email_otp_helpers():
         assert exc_info.value.code == "weak_password"
 
 
+async def test_readiness_reports_database_outage():
+    from unittest.mock import AsyncMock
+
+    from app.api.router import health
+
+    db = AsyncMock()
+    db.execute.side_effect = ConnectionRefusedError("private host details")
+    with pytest.raises(AppError) as error:
+        await health(db)
+    assert error.value.status_code == 503
+    assert error.value.code == "api_unavailable"
+    assert "private" not in error.value.message
+
+
+def test_encryption_key_from_documented_environment(monkeypatch):
+    from app.core.config import Settings
+    from app.core.security import generate_encryption_key
+
+    key = generate_encryption_key()
+    monkeypatch.setenv("APP_ENCRYPTION_KEY", key)
+    assert Settings(_env_file=None).resolved_encryption_key == key
+    monkeypatch.setenv("APP_ENCRYPTION_KEY", "invalid")
+    with pytest.raises(RuntimeError, match="APP_ENCRYPTION_KEY"):
+        Settings(_env_file=None, app_env="production").validate_runtime_safety()
+
+
 def test_production_safety_requires_resend_and_default_ai_credentials():
     from app.core.config import Settings
 

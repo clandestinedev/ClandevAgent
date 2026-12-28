@@ -18,7 +18,10 @@ import { ActivityIndicator, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { ActivitySheet } from '@/components/ActivitySheet';
+import { AppText } from '@/components/ui/AppText';
+import { Button } from '@/components/ui/Button';
 import { ClandevMark } from '@/components/ui/Logo';
+import { useI18n } from '@/i18n';
 import { ActivityProvider } from '@/store/activity';
 import { AuthProvider, useAuth } from '@/store/auth';
 import { ToastProvider } from '@/store/toast';
@@ -29,13 +32,14 @@ SplashScreen.preventAutoHideAsync().catch(() => undefined);
 const PROTECTED_PREFIXES = ['chat', 'history', 'drop-doc', 'code', 'document-preview', 'settings'];
 
 function RootNavigator() {
-  const { status } = useAuth();
+  const { status, retrySession } = useAuth();
+  const { t } = useI18n();
   const segments = useSegments();
   const pathname = usePathname();
   const router = useRouter();
 
   useEffect(() => {
-    if (status === 'loading') return;
+    if (status === 'loading' || status === 'offline') return;
     const first = segments[0] as string | undefined;
     const onSplash = !first || first === 'index' || pathname === '/';
     if (onSplash) return;
@@ -47,13 +51,20 @@ function RootNavigator() {
     }
   }, [status, segments, pathname, router]);
 
-  if (status === 'loading') {
+  if (status === 'loading' || status === 'offline') {
     // Do not mount protected screens until tokens and the session are restored,
     // otherwise their first API calls race with AuthProvider bootstrap.
     return (
       <View style={{ flex: 1, backgroundColor: colors.bg, alignItems: 'center', justifyContent: 'center' }}>
         <ClandevMark size={54} color={colors.text} strokeWidth={1.3} />
-        <ActivityIndicator size="small" color={colors.primaryGlow} style={{ marginTop: 22 }} />
+        {status === 'offline' ? (
+          <>
+            <AppText style={{ textAlign: 'center', margin: 24 }}>{t('errors.network')}</AppText>
+            <Button label={t('common.retry')} onPress={retrySession} />
+          </>
+        ) : (
+          <ActivityIndicator size="small" color={colors.primaryGlow} style={{ marginTop: 22 }} />
+        )}
       </View>
     );
   }

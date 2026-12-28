@@ -21,6 +21,14 @@ if grep -Eq 'android:(testOnly|debuggable)\([^)]*\)=true|android:extractNativeLi
   echo "Cek build release dan useLegacyPackaging di konfigurasi Expo." >&2
   exit 1
 fi
+if ! grep -Eq 'android:usesCleartextTraffic\([^)]*\)=false' <<< "$manifest"; then
+  echo "APK rilis harus menolak HTTP tanpa TLS." >&2
+  exit 1
+fi
+if ! unzip -p "$apk" assets/index.android.bundle | grep -aF 'https://agent-api.clandev.id/api/v1' >/dev/null; then
+  echo "URL API produksi tidak ditemukan di bundle APK." >&2
+  exit 1
+fi
 
 metadata=$(aapt2 dump badging "$apk")
 package=$(node -p 'require("./app.json").expo.android.package')

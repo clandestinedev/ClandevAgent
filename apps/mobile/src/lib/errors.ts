@@ -4,6 +4,8 @@ type Translate = (key: string, vars?: Record<string, string | number>) => string
 
 const CODE_TO_KEY: Record<string, string> = {
   network: 'errors.network',
+  api_unavailable: 'errors.apiUnavailable',
+  rate_limited: 'errors.rateLimited',
   timeout: 'errors.timeout',
   unauthorized: 'errors.unauthorized',
   session_invalid: 'errors.unauthorized',
@@ -112,6 +114,7 @@ export function describeError(error: unknown, t: Translate, fallbackKey = 'error
     if (key) return t(key);
     if (error.code === 'http_422') return t('errors.validation');
     if (error.status === 0) return t('errors.network');
+    if ([502, 503, 504].includes(error.status) || error.status >= 520) return t('errors.apiUnavailable');
     if (error.status >= 500) return t(fallbackKey);
     if (error.message && error.message !== error.code) return error.message;
     return t(fallbackKey);

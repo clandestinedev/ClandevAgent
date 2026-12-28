@@ -1,0 +1,18 @@
+[Unit]
+Description=Cloudflare Tunnel for ClandevAgent
+BindsTo=clandevagent-api.service
+After=clandevagent-api.service
+PartOf=clandevagent-api.service
+
+[Service]
+WorkingDirectory=%h/ClandevAgents/deploy/cloudflare
+Environment=CLOUDFLARED_PATH=%h/.local/share/clandevagent/cloudflared
+Environment=WRANGLER_SEND_METRICS=false
+ExecStart=%h/ClandevAgents/deploy/cloudflare/node_modules/.bin/wrangler tunnel run clandevagent-api
+Restart=always
+RestartSec=10
+NoNewPrivileges=yes
+UMask=0077
+
+[Install]
+WantedBy=clandevagent-api.service
