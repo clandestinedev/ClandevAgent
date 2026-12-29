@@ -13,21 +13,14 @@ import { PageHeader } from '@/components/ui/PageHeader';
 import { Screen } from '@/components/ui/Screen';
 import { Shimmer, Skeleton } from '@/components/ui/Shimmer';
 import { CapabilityChips, ProviderGlyph } from '@/components/ui/ProviderBadge';
+import { useDropDocUpload } from '@/hooks/useDropDocUpload';
 import { useModelConfigs } from '@/hooks/useModelConfigs';
 import { useI18n } from '@/i18n';
 import {
   dropDocApi,
-  resolveUrl,
   templateApi,
 } from '@/lib/api';
 import { describeError } from '@/lib/errors';
-import {
-  DOCUMENT_EXTENSIONS,
-  MAX_UPLOAD_BYTES,
-  isAllowed,
-  pickDocument,
-  uploadPickedFile,
-} from '@/lib/files';
 import { formatBytes, formatRelative } from '@/lib/format';
 import {
   dropDocTaskId,
@@ -37,7 +30,7 @@ import {
 import { useActivity } from '@/store/activity';
 import { useToast } from '@/store/toast';
 import { colors, fonts, radii } from '@/theme';
-import type { DocumentTemplate, DropDocJob, StoredFile } from '@/types/api';
+import type { DocumentTemplate, DropDocJob } from '@/types/api';
 
 const STATUS_META: Record<
   DropDocJob['status'],
@@ -60,10 +53,8 @@ export default function DropDocScreen() {
   const activity = useActivity();
   const activityRef = useRef(activity);
   activityRef.current = activity;
-  const { startTask, finishTask } = activity;
-
-  const [source, setSource] = useState<StoredFile | null>(null);
-  const [uploadingSource, setUploadingSource] = useState(false);
+  const upload = useDropDocUpload();
+  const { source, transfer } = upload;
   const [templates, setTemplates] = useState<DocumentTemplate[]>([]);
   const [templatesLoading, setTemplatesLoading] = useState(true);
   const [templatesError, setTemplatesError] = useState<string | null>(null);
@@ -147,48 +138,19 @@ export default function DropDocScreen() {
     };
   }, [hasActiveJobs, syncJobs]);
 
-  const handlePickSource = async () => {
-    if (uploadingSource) return;
-    try {
-      const files = await pickDocument({ multiple: false });
-      const file = files[0];
-      if (!file) return;
-      if (!isAllowed(file.name, DOCUMENT_EXTENSIONS)) {
-        showToast(t('attachments.unsupported'), 'danger');
-        return;
-      }
-      if (file.size && file.size > MAX_UPLOAD_BYTES) {
-        showToast(t('attachments.tooLarge', { size: formatBytes(MAX_UPLOAD_BYTES) }), 'danger');
-        return;
-      }
-      setFormError(null);
-      setUploadingSource(true);
-      const taskId = `upload-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-      startTask({ id: taskId, kind: 'upload', title: file.name, stage: 'working' });
-      try {
-        const stored = await uploadPickedFile(file, 'drop_source');
-        finishTask(taskId, 'done');
-        setSource({ ...stored, content_url: resolveUrl(stored.content_url) });
-      } catch (err) {
-        finishTask(taskId, 'failed', 'upload_failed');
-        showToast(describeError(err, t, 'attachments.uploadFailed'), 'danger');
-      } finally {
-        setUploadingSource(false);
-      }
-    } catch (err) {
-      if ((err as Error)?.message !== 'permission_denied') {
-        showToast(t('errors.generic'), 'danger');
-      }
-    }
+  const handlePickSource = () => {
+    if (startingRef.current) return;
+    setFormError(null);
+    void upload.pick();
   };
 
   const handleStart = async () => {
-    if (startingRef.current || uploadingSource) return;
+    if (startingRef.current || upload.busy) return;
     if (!source) {
       setFormError(t('dropDoc.errorNoSource'));
       return;
     }
-    if (!selectedTemplate) {
+    if (!selectedTemplate && !source.document) {
       setFormError(t('dropDoc.errorNoTemplate'));
       return;
     }
@@ -203,12 +165,13 @@ export default function DropDocScreen() {
     try {
       const job = await dropDocApi.createJob({
         source_file_id: source.id,
-        template_id: selectedTemplate.id,
+        template_id: selectedTemplate?.id,
         model_config_id: selectedConfig.id,
       });
       setJobs((prev) => [job, ...prev.filter((j) => j.id !== job.id)]);
       syncDropDocActivity(activityRef.current, job);
-      setSource(null);
+      upload.clearSource();
+      upload.dismiss();
       router.push(`/drop-doc/${job.id}`);
     } catch (err) {
       setFormError(describeError(err, t, 'dropDoc.errorStart'));
@@ -230,7 +193,7 @@ export default function DropDocScreen() {
 
   const steps = [
     { n: '1', label: t('dropDoc.stepSource'), done: !!source },
-    { n: '2', label: t('dropDoc.stepTemplate'), done: !!selectedTemplate },
+    { n: '2', label: t('dropDoc.stepTemplate'), done: !!selectedTemplate || !!source?.document },
     { n: '3', label: t('dropDoc.stepResult'), done: false },
   ];
 
@@ -274,12 +237,52 @@ export default function DropDocScreen() {
           <AppText variant="eyebrow" color={colors.textSecondary} style={styles.sectionLabel}>
             {`01 · ${t('dropDoc.sourceLabel').toUpperCase()}`}
           </AppText>
-          {uploadingSource ? (
-            <Card style={styles.uploadingCard}>
-              <ActivityIndicator size="small" color={colors.primaryGlow} />
-              <AppText variant="smallMedium" color={colors.textSecondary}>
-                {t('dropDoc.sourceUploading')}
-              </AppText>
+          {transfer ? (
+            <Card style={{ gap: 8, padding: 12 }} testID="dropdoc-source-transfer">
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                {upload.busy ? <ActivityIndicator size="small" color={colors.primaryGlow} /> : null}
+                <AppText variant="smallMedium" color={transfer.error ? colors.danger : colors.text}>
+                  {t('dropDoc.transfer.' + transfer.phase)}
+                </AppText>
+              </View>
+              {transfer.file ? (
+                <AppText variant="small" color={colors.textSecondary}>
+                  {transfer.file.name}{transfer.file.size === undefined ? '' : ' · ' + formatBytes(transfer.file.size)}
+                </AppText>
+              ) : null}
+              {transfer.phase === 'uploading' && transfer.ratio !== undefined ? (
+                <View style={styles.jobProgressRow} accessibilityRole="progressbar"
+                  accessibilityValue={{ min: 0, max: 100, now: Math.floor(transfer.ratio * 100) }}>
+                  <View style={styles.progressTrack}>
+                    <View style={[styles.progressFill, { width: (transfer.ratio * 100) + '%' }]} />
+                  </View>
+                  <AppText variant="mono" color={colors.textSecondary}>{Math.floor(transfer.ratio * 100)}%</AppText>
+                </View>
+              ) : null}
+              {transfer.error ? (
+                <AppText variant="small" color={colors.danger} accessibilityLiveRegion="polite">
+                  {describeError(transfer.error, t, 'attachments.uploadFailed')}
+                </AppText>
+              ) : null}
+              {transfer.error?.requestId ? (
+                <AppText variant="mono" color={colors.textSecondary} selectable>
+                  {t('dropDoc.requestId', { id: transfer.error.requestId })}
+                </AppText>
+              ) : null}
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                {transfer.phase === 'uploading' || transfer.phase === 'extracting' ? (
+                  <Button label={t('common.cancel')} size="sm" variant="secondary" onPress={upload.cancel} />
+                ) : null}
+                {transfer.canRetry ? (
+                  <Button label={t('common.retry')} size="sm" variant="secondary" onPress={upload.retry} />
+                ) : null}
+                {!upload.busy ? (
+                  <>
+                    <Button label={t('dropDoc.chooseSource')} size="sm" variant="secondary" onPress={handlePickSource} />
+                    <Button label={t('common.close')} size="sm" variant="ghost" onPress={upload.dismiss} />
+                  </>
+                ) : null}
+              </View>
             </Card>
           ) : source ? (
             <Card style={styles.fileCard}>
@@ -291,11 +294,33 @@ export default function DropDocScreen() {
                   {source.original_name}
                 </AppText>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 4 }}>
-                  <Badge label={t('dropDoc.sourceBadge')} compact />
+                  <Badge label={(source.document?.format || source.original_name.split('.').pop() || 'FILE').toUpperCase()} compact />
                   <AppText variant="mono" color={colors.textSecondary} style={{ fontSize: 10.5 }}>
                     {formatBytes(source.size_bytes)}
                   </AppText>
                 </View>
+                <AppText variant="small" color={colors.textSecondary} style={{ marginTop: 5 }}>
+                  {t(source.document ? 'dropDoc.readyToAnalyze' : 'dropDoc.sourceBadge')}
+                </AppText>
+                {source.document?.page_count ? (
+                  <AppText variant="small" color={colors.textSecondary}>
+                    {t('dropDoc.extractedPages', { count: source.document.page_count - (source.document.empty_pages ?? 0),
+                      total: source.document.page_count })}
+                  </AppText>
+                ) : null}
+                {source.document?.sheet_count ? (
+                  <AppText variant="small" color={colors.textSecondary}>
+                    {t('dropDoc.extractedSheets', { count: source.document.sheet_count })}
+                  </AppText>
+                ) : null}
+                {source.document?.slide_count ? (
+                  <AppText variant="small" color={colors.textSecondary}>
+                    {t('dropDoc.extractedSlides', { count: source.document.slide_count })}
+                  </AppText>
+                ) : null}
+                {source.document?.has_images ? (
+                  <AppText variant="small" color={colors.textSecondary}>{t('dropDoc.imageContent')}</AppText>
+                ) : null}
               </View>
               <Button label={t('dropDoc.sourceChange')} variant="ghost" size="sm" onPress={() => void handlePickSource()} />
               <IconButton
@@ -303,7 +328,7 @@ export default function DropDocScreen() {
                 size={32}
                 variant="ghost"
                 accessibilityLabel={t('common.remove')}
-                onPress={() => setSource(null)}
+                onPress={() => void upload.removeSource().catch(error => showToast(describeError(error, t), 'danger'))}
               />
             </Card>
           ) : (
@@ -325,7 +350,7 @@ export default function DropDocScreen() {
                   {t('dropDoc.sourceEmpty')}
                 </AppText>
                 <AppText variant="mono" color={colors.textSecondary} style={{ fontSize: 9.5, marginTop: 4 }}>
-                  PDF · DOCX · TXT · CSV · XLSX
+                  PDF · DOCX · TXT · CSV · XLSX · PPTX · MD · JSON · XML · HTML
                 </AppText>
               </View>
               <Ionicons name="add-circle-outline" size={19} color={colors.primaryGlow} />
@@ -363,7 +388,7 @@ export default function DropDocScreen() {
                 {t('dropDoc.noTemplatesTitle')}
               </AppText>
               <AppText variant="small" color={colors.textSecondary} align="center" style={{ marginTop: 2, fontSize: 11.5 }}>
-                {t('dropDoc.noTemplatesBody')}
+                {t(source?.document ? 'dropDoc.defaultAnalysis' : 'dropDoc.noTemplatesBody')}
               </AppText>
               <Button
                 label={t('dropDoc.goToCustomDoc')}
@@ -500,6 +525,7 @@ export default function DropDocScreen() {
           icon="sparkles-outline"
           size="lg"
           loading={starting}
+          disabled={upload.busy}
           onPress={() => void handleStart()}
           fullWidth
           style={{ marginTop: 4 }}
@@ -595,16 +621,7 @@ export default function DropDocScreen() {
                       </View>
                       {active ? (
                         <View style={[styles.jobProgressRow, { paddingRight: 76 }]}>
-                          {job.status === 'queued' ? (
-                            <Shimmer height={3} style={{ flex: 1 }} />
-                          ) : (
-                            <View style={styles.progressTrack}>
-                              <View style={[styles.progressFill, { width: `${Math.max(4, job.progress)}%` }]} />
-                            </View>
-                          )}
-                          <AppText variant="mono" color={colors.textSecondary} style={{ fontSize: 10.5 }}>
-                            {job.progress}%
-                          </AppText>
+                          <Shimmer height={3} style={{ flex: 1 }} />
                         </View>
                       ) : (
                         <View style={styles.jobMetaRow}>

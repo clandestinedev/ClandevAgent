@@ -8,7 +8,7 @@ import { useActivity } from '@/store/activity';
 import { useToast } from '@/store/toast';
 import type { AttachmentRef } from '@/types/api';
 
-type QueueItem = { file:PickedFile; kind:AttachmentRef['kind'] };
+type QueueItem = { file:PickedFile; kind:AttachmentRef['kind']; uploadId:string };
 export interface Transfer {
   name:string;
   ratio:number;
@@ -44,15 +44,15 @@ export function useAttachments() {
   const next=async ()=>{
     const item=queue.current[0];
     if (!item || current.current) return;
-    const {file,kind}=item;
+    const {file,kind,uploadId}=item;
     const controller=new AbortController();
     current.current=controller;
-    const taskId='upload-'+Date.now()+'-'+Math.random().toString(36).slice(2);
+    const taskId='upload-'+uploadId;
     const state={name:file.name,ratio:0,failed:false,cancel,retry:()=>void next()};
     setTransfer(state);
     startTask({id:taskId,kind:'upload',title:file.name,stage:'working',stoppable:true,stop:cancel});
     try {
-      const stored=await uploadPickedFile(file,'attachment',{signal:controller.signal,progress:ratio=>{
+      const stored=await uploadPickedFile(file,'attachment',{uploadId,signal:controller.signal,progress:ratio=>{
         if (current.current===controller) setTransfer({...state,ratio});
       }});
       if (controller.signal.aborted) {
@@ -86,11 +86,12 @@ export function useAttachments() {
     else if (kind==='image' && pending.filter(p=>p.kind==='image').reduce((sum,p)=>sum+p.size_bytes,0)+
       files.reduce((sum,f)=>sum+(f.size || 0),0)>12*1024*1024) reason=t('attachments.tooLarge',{size:'12 MB'});
     if (reason || !mounted.current) {
-      files.forEach(file=>void release({file,kind}));
+      files.forEach(file=>void releasePicked(file.uri).catch(()=>undefined));
       if (mounted.current) showToast(reason,'danger');
       return;
     }
-    queue.current=files.map(file=>({file,kind}));
+    queue.current=files.map((file,index)=>({file,kind,uploadId:
+      Date.now()+'-'+index+'-'+Math.random().toString(36).slice(2)}));
     void next();
   };
 

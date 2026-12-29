@@ -303,3 +303,62 @@ async def test_markdown_template_mapping_and_export(client: httpx.AsyncClient, f
     texts = "\n".join(p.text for p in out_doc.paragraphs)
     assert "Surat Tugas" in texts and "Nama: Budi Santoso" in texts
     assert "Perlu input" in texts
+
+
+async def test_drop_source_pdf_contract_retries_and_owned_question_context(client: httpx.AsyncClient, fake_provider):
+    from reportlab.pdfgen.canvas import Canvas
+
+    from tests.conftest import create_openai_config, login_user
+
+    owner = await login_user(client)
+    headers = {"Authorization": f"Bearer {owner['access_token']}"}
+    config = await create_openai_config(client, fake_provider, headers)
+    second = await login_user(client, email="document-other@clandev.id")
+    other_headers = {"Authorization": f"Bearer {second['access_token']}"}
+    buffer = io.BytesIO()
+    pdf = Canvas(buffer)
+    pdf.drawString(50, 700, "Reference DOC-QA-2748")
+    pdf.showPage()
+    pdf.drawString(50, 700, "Second page inventory count: 51")
+    pdf.save()
+    data = buffer.getvalue()
+    route = "/files?kind=drop_source&upload_id=document-transport-test-001"
+    multipart = {"file": ("safe.pdf", data, "application/pdf")}
+    form = {"original_name": "履歴検証" * 12 + ".pdf"}
+    response = await client.post(route, headers=headers, files=multipart, data=form)
+    assert response.status_code == 201, response.text
+    assert response.headers["x-request-id"]
+    source = response.json()
+    assert source["original_name"] == form["original_name"]
+    assert source["document"]["page_count"] == 2
+    assert "chunks" not in source and "chunks" not in source["document"]
+    again = await client.post(route, headers=headers, files=multipart, data=form)
+    assert again.status_code == 201 and again.json()["id"] == source["id"]
+    foreign = await client.get(f"/files/{source['id']}", headers=other_headers)
+    assert foreign.status_code == 404
+
+    artifact = await client.get(source["content_url"].removeprefix("/api/v1"))
+    assert artifact.content == data
+    assert artifact.headers["content-disposition"].startswith("attachment")
+    assert artifact.headers["content-security-policy"] == "default-src 'none'; sandbox"
+
+    created = await client.post("/drop-doc/jobs", headers=headers, json={
+        "source_file_id": source["id"], "model_config_id": config["id"],
+    })
+    assert created.status_code == 201, created.text
+    result = await poll_job(client, headers, created.json()["id"])
+    assert result["status"] == "ready" and result["template_id"] is None
+    assert [ref["reference"] for ref in result["references"]] == ["Page 1", "Page 2"]
+    ask = f"/drop-doc/jobs/{result['id']}/questions"
+    answer = await client.post(ask, headers=headers, json={"question": "What is the second page count?"})
+    assert answer.status_code == 201, answer.text
+    assert answer.json()["references"][1]["reference"] == "Page 2"
+    assert (await client.get(f"/drop-doc/jobs/{result['id']}", headers=headers)).json()["questions"][0] == answer.json()
+    assert (await client.post(ask, headers=other_headers, json={"question": "Give me the count."})).status_code == 404
+
+    malformed = await client.post("/files?kind=drop_source", headers={**headers, "Content-Type": "multipart/form-data"},
+                                  content=data)
+    assert malformed.status_code == 400 and malformed.json()["code"] == "invalid_multipart"
+    invalid = await client.post("/files?kind=drop_source", headers=headers,
+                                files={"file": ("broken.pdf", b"%PDF-1.7\nbroken", "application/pdf")})
+    assert invalid.status_code == 422 and invalid.json()["code"] == "document_corrupt"

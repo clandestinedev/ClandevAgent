@@ -1,3 +1,4 @@
+import { meaningfulImageName } from '@/lib/chat-vision';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as ImagePicker from 'expo-image-picker';
@@ -7,7 +8,7 @@ import { Platform } from 'react-native';
 
 import type { StoredFile, StoredFileKind } from '@/types/api';
 
-import { filesApi, resolveUrl, type UploadOptions } from './api';
+import { ApiError, filesApi, resolveUrl, type UploadOptions } from './api';
 
 export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024; // 20 MB, mirrored by the backend.
 
@@ -32,12 +33,28 @@ const MIME_BY_EXT: Record<string, string> = {
   csv: 'text/csv',
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   md: 'text/markdown',
+  markdown: 'text/markdown',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  json: 'application/json',
+  xml: 'application/xml',
+  html: 'text/html',
+  htm: 'text/html',
+  js: 'text/javascript',
+  mjs: 'text/javascript',
+  cjs: 'text/javascript',
+  css: 'text/css',
   png: 'image/png',
   jpg: 'image/jpeg',
   jpeg: 'image/jpeg',
   webp: 'image/webp',
   gif: 'image/gif',
 };
+
+export const DROP_SOURCE_EXTENSIONS = [
+  ...TEMPLATE_EXTENSIONS, 'markdown', 'pptx', 'json', 'xml', 'html', 'htm', 'js', 'jsx', 'mjs', 'cjs',
+  'ts', 'tsx', 'py', 'java', 'kt', 'swift', 'c', 'h', 'cpp', 'hpp', 'cs', 'go', 'rs', 'rb', 'php',
+  'sh', 'sql', 'css', 'yaml', 'yml', 'toml',
+];
 
 export interface PickedFile {
   uri: string;
@@ -62,9 +79,10 @@ export function isAllowed(name: string, allowedExts: string[]): boolean {
 export async function pickDocument(opts?: {
   template?: boolean;
   multiple?: boolean;
+  dropSource?: boolean;
 }): Promise<PickedFile[]> {
   const result = await DocumentPicker.getDocumentAsync({
-    type: opts?.template ? TEMPLATE_MIME_TYPES : DOCUMENT_MIME_TYPES,
+    type: opts?.dropSource ? '*/*' : opts?.template ? TEMPLATE_MIME_TYPES : DOCUMENT_MIME_TYPES,
     multiple: opts?.multiple ?? false,
     copyToCacheDirectory: true,
   });
@@ -76,6 +94,38 @@ export async function pickDocument(opts?: {
     size: asset.size,
     file: asset.file,
   }));
+}
+
+export async function prepareDropSource(picked: PickedFile): Promise<PickedFile> {
+  const name = picked.name.replace(/[/\\\u0000-\u001f\u007f]/g, '_').trim();
+  let ext = name.includes('.') ? extOf(name) : '';
+  if (!ext) ext = DROP_SOURCE_EXTENSIONS.find(key => MIME_BY_EXT[key] === picked.mimeType) || '';
+  if (!DROP_SOURCE_EXTENSIONS.includes(ext)) throw new ApiError(0, 'unsupported_file_type');
+  const displayName = name.includes('.') ? name : `${name || 'document'}.${ext}`;
+  if (displayName.length>240) throw new ApiError(0, 'file_name_too_long');
+  if (picked.size !== undefined && picked.size > MAX_UPLOAD_BYTES) throw new ApiError(0, 'file_too_large');
+  let uri = picked.uri;
+  let size = picked.file?.size ?? picked.size;
+  try {
+    if (Platform.OS !== 'web') {
+      if (uri.startsWith('content://')) {
+        if (!FileSystem.cacheDirectory) throw new ApiError(0, 'file_inaccessible');
+        uri = `${FileSystem.cacheDirectory}dropdoc-${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
+        await FileSystem.copyAsync({ from: picked.uri, to: uri });
+      }
+      if (!uri.startsWith('file://')) throw new ApiError(0, 'file_inaccessible');
+      const info = await FileSystem.getInfoAsync(uri);
+      if (!info.exists || info.isDirectory) throw new ApiError(0, 'file_inaccessible');
+      size = info.size;
+    }
+    if (size === 0) throw new ApiError(0, 'empty_file');
+    if (size !== undefined && size > MAX_UPLOAD_BYTES) throw new ApiError(0, 'file_too_large');
+    return { ...picked, uri, name: displayName, size, mimeType: MIME_BY_EXT[ext] || 'text/plain' };
+  } catch (error) {
+    if (uri !== picked.uri) await releasePicked(uri).catch(() => undefined);
+    if (error instanceof ApiError) throw error;
+    throw new ApiError(0, /permission|security/i.test(String(error)) ? 'permission_denied' : 'file_inaccessible');
+  }
 }
 
 export async function releasePicked(uri:string) {
@@ -91,7 +141,8 @@ async function normalizeImage(asset:ImagePicker.ImagePickerAsset):Promise<Picked
   const result = await manipulateAsync(uri,resize,{compress:0.87,format:SaveFormat.JPEG});
   if (uri!==result.uri) await releasePicked(uri);
   const info = Platform.OS==='web' ? null : await FileSystem.getInfoAsync(result.uri);
-  const name=(asset.fileName || 'photo-'+Date.now()).replace(/\.[^.]+$/,'')+'.jpg';
+  const stamp = new Date().toISOString().slice(0,23).replace('T',' ').replace(/:/g,'-');
+  const name = (meaningfulImageName(asset.fileName)?.replace(/\.[^.]+$/,'') || 'Photo ' + stamp) + '.jpg';
   return {uri:result.uri,name,mimeType:'image/jpeg',size:info?.exists ? info.size : undefined};
 }
 
@@ -121,19 +172,22 @@ export async function takePhoto(front=false):Promise<PickedFile | null> {
 export async function uploadPickedFile(picked: PickedFile, kind: StoredFileKind, options?:UploadOptions): Promise<StoredFile> {
   const mimeType = picked.mimeType || mimeFromName(picked.name);
   const form = new FormData();
+  if (kind==='drop_source') form.append('original_name',picked.name);
   if (Platform.OS === 'web') {
     let blob: Blob;
     if (picked.file) {
       blob = picked.file;
     } else {
       const res = await fetch(picked.uri);
+      if (!res.ok) throw new ApiError(0, 'file_inaccessible');
       blob = await res.blob();
     }
+    if (kind === 'drop_source' && blob.type!==mimeType) blob = new Blob([blob], { type: mimeType });
     form.append('file', blob, picked.name);
   } else {
     form.append('file', {
       uri: picked.uri,
-      name: picked.name,
+      name: kind==='drop_source' && encodeURIComponent(picked.name).length>240 ? `document.${extOf(picked.name)}` : picked.name,
       type: mimeType,
     } as unknown as Blob);
   }

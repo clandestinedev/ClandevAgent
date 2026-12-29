@@ -115,6 +115,8 @@ class StoredFile(Base):
     storage_key: Mapped[str] = mapped_column(String(500), unique=True, nullable=False)
     sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     extracted_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    document_data: Mapped[dict[str, Any] | None] = mapped_column(JSONType, nullable=True)
+    upload_id: Mapped[str | None] = mapped_column(String(96), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
@@ -217,6 +219,7 @@ class DropDocJob(Base):
     progress: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     result: Mapped[dict[str, Any] | None] = mapped_column(JSONType, nullable=True)
+    document_activity: Mapped[dict[str, Any] | None] = mapped_column(JSONType, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False

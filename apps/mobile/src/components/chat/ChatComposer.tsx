@@ -2,7 +2,6 @@ import { Ionicons } from '@expo/vector-icons';
 import React, { useState } from 'react';
 import {
   ActivityIndicator,
-  Image,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -10,6 +9,8 @@ import {
   View,
 } from 'react-native';
 
+import { ImageAttachmentPreview } from './ImageAttachmentPreview';
+import { attachmentIssue, imageRoute, meaningfulImageName } from '@/lib/chat-vision';
 import { AppText } from '@/components/ui/AppText';
 import { formatBytes } from '@/lib/format';
 import type { Transfer } from '@/hooks/useAttachments';
@@ -112,8 +113,9 @@ export function ChatComposer({
   const [toolsOpen, setToolsOpen] = useState(false);
   const canSearch = !!selectedConfig?.capabilities.includes('web_search');
   const canImage = !!selectedConfig?.capabilities.includes('image_generation') && selectedConfig?.provider !== 'anthropic';
-  const blocked = pending.length && imageMode ? t('attachments.generation') :
-    pending.some(p=>p.kind==='image') && !selectedConfig?.capabilities.includes('vision') ? t('chat.errorVision') : '';
+  const issue = attachmentIssue(selectedConfig,pending,imageMode);
+  const blocked = issue ? t(issue) : '';
+  const showVisionDisclosure = !blocked && imageRoute(selectedConfig).mode === 'auxiliary' && pending.some(file=>file.kind==='image');
   canSend = canSend && !blocked;
   const showSend = generating || canSend;
   const hasActiveTools = (webSearch && canSearch) || (imageMode && canImage);
@@ -122,6 +124,7 @@ export function ChatComposer({
     <View style={[styles.wrap, { paddingBottom: Math.max(bottomInset, 8) }]}>
       <View style={[styles.card, shadows.card]}>
         {blocked ? <AppText variant="small" color={colors.warning} style={{marginBottom:6}}>{blocked}</AppText> : null}
+        {showVisionDisclosure ? <AppText variant="small" color={colors.textSecondary}>{t('chat.auxiliaryDisclosure')}</AppText> : null}
         {transfer && <View style={{flexDirection:'row',alignItems:'center',gap:8}}>
           <AppText numberOfLines={2} variant="small" style={{flex:1}}>
             {transfer.failed ? t('attachments.uploadFailed',{name:transfer.name}) :
@@ -139,26 +142,30 @@ export function ChatComposer({
             style={{ marginBottom: 7 }}
             contentContainerStyle={{ gap: 6, alignItems: 'center' }}
           >
-            {pending.map((item) => (
-              <View key={item.file_id} style={styles.chip}>
-                {item.kind === 'image' && item.content_url ? (
-                  <Image source={{ uri: item.content_url }} style={styles.chipImage} />
-                ) : (
-                  <Ionicons name="document-text-outline" size={13} color={colors.primaryGlow} />
-                )}
-                <AppText variant="small" numberOfLines={1} style={{ maxWidth: 118, fontSize: 11.5 }}>
-                  {item.original_name} · {formatBytes(item.size_bytes)}
-                </AppText>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={t('common.remove')}
-                  hitSlop={8}
-                  onPress={() => onRemoveAttachment(item.file_id)}
-                >
-                  <Ionicons name="close" size={13} color={colors.textSecondary} />
-                </Pressable>
-              </View>
-            ))}
+            {pending.map((item, index) => {
+              const label = item.kind === 'image'
+                ? meaningfulImageName(item.original_name) || t('attachments.imageNumber',{number:index+1}) : item.original_name;
+              return (
+                <View key={item.file_id} style={styles.chip}>
+                  {item.kind === 'image' && item.content_url ? (
+                    <ImageAttachmentPreview uri={item.content_url} title={label} imageStyle={styles.chipImage} />
+                  ) : (
+                    <Ionicons name="document-text-outline" size={13} color={colors.primaryGlow} />
+                  )}
+                  <AppText variant="small" numberOfLines={1} style={{ maxWidth: 118, fontSize: 11.5 }}>
+                    {label} · {formatBytes(item.size_bytes)}
+                  </AppText>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={t('common.remove')}
+                    hitSlop={8}
+                    onPress={() => onRemoveAttachment(item.file_id)}
+                  >
+                    <Ionicons name="close" size={13} color={colors.textSecondary} />
+                  </Pressable>
+                </View>
+              );
+            })}
             {uploading && !transfer ? (
               <View style={styles.chip}>
                 <ActivityIndicator size="small" color={colors.primaryGlow} style={{ transform: [{ scale: 0.65 }] }} />

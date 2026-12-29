@@ -15,6 +15,7 @@ import type {
   ConnectionTestResult,
   DocumentTemplate,
   DropDocJob,
+  DocumentQuestion,
   DropDocResult,
   EmailCodeRequestResponse,
   Memory,
@@ -44,6 +45,7 @@ export class ApiError extends Error {
   status: number;
   code: string;
   detail?: unknown;
+  requestId?: string;
 
   constructor(status: number, code: string, message?: string, detail?: unknown) {
     super(message || code);
@@ -101,7 +103,9 @@ async function parseError(response: Response): Promise<ApiError> {
     else if (response.status === 404) message = 'not found';
     else message = `Request failed (${response.status})`;
   }
-  return new ApiError(response.status, code, message, payload?.detail);
+  const error = new ApiError(response.status, code, message, payload?.detail);
+  error.requestId = response.headers.get('X-Request-Id') || undefined;
+  return error;
 }
 
 async function refreshTokens(): Promise<boolean> {
@@ -375,45 +379,80 @@ export const aiApi = {
 // Files
 // ---------------------------------------------------------------------------
 
-export type UploadOptions = { signal: AbortSignal; progress: (ratio:number) => void };
+export type UploadOptions = {
+  signal: AbortSignal;
+  progress: (ratio:number) => void;
+  uploadId?: string;
+  uploaded?: () => void;
+  retry?: boolean;
+};
 
 async function uploadWithProgress(form:FormData,kind:StoredFileKind,options:UploadOptions):Promise<StoredFile> {
   const send = () => new Promise<StoredFile>((resolve,reject) => {
     const xhr = new XMLHttpRequest();
     const abort = () => xhr.abort();
     if (options.signal.aborted) return reject(new ApiError(0,'aborted'));
-    xhr.open('POST',API_URL+'/files?kind='+encodeURIComponent(kind));
+    const query = 'kind=' + encodeURIComponent(kind) +
+      (options.uploadId ? '&upload_id=' + encodeURIComponent(options.uploadId) : '');
+    xhr.open('POST',API_URL+'/files?' + query);
     for (const [name,value] of Object.entries(authHeaders())) xhr.setRequestHeader(name,value);
     xhr.timeout = 120000;
     xhr.upload.onprogress = event => {
       if (event.lengthComputable && event.total) options.progress(event.loaded/event.total);
     };
+    xhr.upload.onload = () => options.uploaded?.();
     xhr.onabort = () => reject(new ApiError(0,'aborted'));
     xhr.onerror = () => reject(new ApiError(0,'network'));
     xhr.ontimeout = () => reject(new ApiError(0,'timeout'));
     xhr.onload = () => {
+      let data: Partial<StoredFile> & { code?: string } = {};
       try {
-        const data = JSON.parse(xhr.responseText);
-        if (xhr.status>=200 && xhr.status<300 && data.id) resolve(data);
-        else reject(new ApiError(xhr.status,data.code || 'upload_failed'));
-      } catch { reject(new ApiError(xhr.status,'upload_failed')); }
+        data = JSON.parse(xhr.responseText) || {};
+      } catch { /* A proxy can return an HTML error body. */ }
+      if (xhr.status>=200 && xhr.status<300 && typeof data.id==='string' && data.kind===kind) {
+        resolve(data as StoredFile);
+        return;
+      }
+      const error = new ApiError(xhr.status,data.code || (xhr.status>=400 ? `http_${xhr.status}` : 'upload_failed'));
+      error.requestId = xhr.getResponseHeader('X-Request-Id') || undefined;
+      reject(error);
     };
     xhr.onloadend = () => options.signal.removeEventListener('abort',abort);
     options.signal.addEventListener('abort',abort);
-    xhr.send(form);
-  });
-  try { return await send(); }
-  catch (error) {
-    if (error instanceof ApiError && error.status===401 && !options.signal.aborted) {
-      if (await refreshTokens()) return send();
-      unauthorizedHandler?.();
+    try { xhr.send(form); }
+    catch {
+      options.signal.removeEventListener('abort',abort);
+      reject(new ApiError(0,'file_inaccessible'));
     }
-    throw error;
+  });
+  let refreshed = false;
+  let retried = false;
+  for (;;) {
+    try { return await send(); }
+    catch (error) {
+      if (!(error instanceof ApiError) || options.signal.aborted) throw error;
+      if (error.status===401 && !refreshed) {
+        refreshed = true;
+        if (await refreshTokens()) continue;
+        unauthorizedHandler?.();
+      }
+      const transient = ['network','timeout'].includes(error.code) || [408,502,503,504].includes(error.status);
+      if (options.retry && options.uploadId && !retried && transient) {
+        retried = true;
+        await new Promise(resolve => setTimeout(resolve, 600));
+        options.progress(0);
+        continue;
+      }
+      throw error;
+    }
   }
 }
 
 export const filesApi = {
   uploadWithProgress,
+  dropSourcePolicy: (signal: AbortSignal) => request<{ idempotent: boolean }>('/files/drop-source-policy', {
+    signal, timeoutMs: 4500,
+  }),
   get: (id: string) => request<StoredFile>(`/files/${id}`),
   remove: (id: string) => request<void>(`/files/${id}`, { method: 'DELETE' }),
   uploadForm: (form: FormData, kind: StoredFileKind) =>
@@ -482,7 +521,7 @@ export const templateApi = {
 // ---------------------------------------------------------------------------
 
 export const dropDocApi = {
-  createJob: (input: { source_file_id: string; template_id: string; model_config_id: string }) =>
+  createJob: (input: { source_file_id: string; template_id?: string; model_config_id: string }) =>
     request<DropDocJob>('/drop-doc/jobs', { method: 'POST', body: input }),
   listJobs: () => request<DropDocJob[]>('/drop-doc/jobs'),
   getJob: (id: string) => request<DropDocJob>(`/drop-doc/jobs/${id}`),
@@ -491,6 +530,8 @@ export const dropDocApi = {
   cancelJob: (id: string) => request<DropDocJob>(`/drop-doc/jobs/${id}/cancel`, { method: 'POST' }),
   exportJob: (id: string, format: 'docx' | 'pdf') =>
     request<StoredFile>(`/drop-doc/jobs/${id}/export`, { method: 'POST', body: { format }, timeoutMs: 120000 }),
+  askQuestion: (id: string, question: string, signal: AbortSignal) =>
+    request<DocumentQuestion>(`/drop-doc/jobs/${id}/questions`, { method: 'POST', body: { question }, signal }),
 };
 
 // ---------------------------------------------------------------------------

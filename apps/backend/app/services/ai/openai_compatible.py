@@ -17,7 +17,6 @@ from .http import (
     map_transport_error,
     new_client,
     provider_message_from_body,
-    redact,
 )
 
 PROVIDER_LABEL = "OpenAI-compatible provider"
@@ -64,6 +63,39 @@ def _extract_text(content) -> str:
                     pieces.append(text)
         return "".join(pieces)
     return ""
+
+
+def _completion_payload(payload: object, *, streaming: bool = False) -> str:
+    if not isinstance(payload, dict):
+        raise ProviderError("provider_invalid_envelope", "The provider returned an unexpected response.")
+    if payload.get("error") or payload.get("success") is False:
+        raise ProviderError("provider_error", "The provider reported an inference error.")
+    result = payload.get("result", payload)
+    if isinstance(result, str):
+        return result
+    if not isinstance(result, dict):
+        raise ProviderError("provider_invalid_envelope", "The provider returned an unexpected response.")
+    response = result.get("response")
+    if isinstance(response, str):
+        return response
+    choices = result.get("choices")
+    if not isinstance(choices, list):
+        raise ProviderError("provider_invalid_envelope", "The provider returned an unexpected response.")
+    if not choices:
+        return ""
+    choice = choices[0]
+    if not isinstance(choice, dict):
+        raise ProviderError("provider_invalid_envelope", "The provider returned an unexpected response.")
+    if choice.get("finish_reason") == "length":
+        raise ProviderError("output_truncated", "The provider reached its output limit.")
+    message = choice.get("delta" if streaming else "message") or {}
+    if not isinstance(message, dict):
+        raise ProviderError("provider_invalid_envelope", "The provider returned an unexpected message.")
+    if choice.get("finish_reason") == "content_filter" or message.get("refusal"):
+        raise ProviderError("provider_refused", "The provider declined the request.")
+    if message.get("tool_calls"):
+        raise ProviderError("provider_unexpected_tools", "The provider returned tools for a text request.")
+    return _extract_text(message.get("content")) or _extract_text(choice.get("text"))
 
 
 class OpenAICompatibleAdapter(ProviderAdapter):
@@ -142,26 +174,30 @@ class OpenAICompatibleAdapter(ProviderAdapter):
                     if response.status_code >= 400:
                         await response.aread()
                         raise error_from_response(response, config.api_key, PROVIDER_LABEL)
+                    if "text/event-stream" not in response.headers.get("content-type", ""):
+                        try:
+                            payload = json.loads(await response.aread())
+                        except json.JSONDecodeError as exc:
+                            raise ProviderError("provider_invalid_json", "The provider returned invalid JSON.") from exc
+                        text = _completion_payload(payload)
+                        if not text.strip():
+                            raise ProviderError("provider_empty_response", "The provider returned no text.")
+                        yield text
+                        return
+                    received_text = False
                     async for data in iter_sse_data(response):
                         if data.strip() == "[DONE]":
                             break
                         try:
                             payload = json.loads(data)
-                        except json.JSONDecodeError:
-                            continue
-                        if isinstance(payload, dict) and payload.get("error"):
-                            message = provider_message_from_body(
-                                json.dumps(payload).encode("utf-8"), config.api_key
-                            )
-                            raise ProviderError("provider_error", message or "Provider stream error.")
-                        choices = payload.get("choices") or []
-                        for choice in choices:
-                            delta = choice.get("delta") or {}
-                            text = _extract_text(delta.get("content"))
-                            if not text and isinstance(choice.get("text"), str):
-                                text = choice["text"]
-                            if text:
-                                yield text
+                        except json.JSONDecodeError as exc:
+                            raise ProviderError("provider_invalid_json", "The provider stream returned invalid JSON.") from exc
+                        text = _completion_payload(payload, streaming=True)
+                        if text:
+                            received_text |= bool(text.strip())
+                            yield text
+                    if not received_text:
+                        raise ProviderError("provider_empty_response", "The provider returned no text.")
         except ProviderError:
             raise
         except Exception as exc:
@@ -187,18 +223,17 @@ class OpenAICompatibleAdapter(ProviderAdapter):
                 response = await client.post(url, headers=headers, json=body)
                 if response.status_code >= 400:
                     raise error_from_response(response, config.api_key, PROVIDER_LABEL)
-                payload = response.json()
+                try:
+                    payload = response.json()
+                except ValueError as exc:
+                    raise ProviderError("provider_invalid_json", "The provider returned invalid JSON.") from exc
         except ProviderError:
             raise
-        except Exception as exc:
+        except httpx.HTTPError as exc:
             raise map_transport_error(exc, PROVIDER_LABEL) from exc
-        choices = payload.get("choices") or []
-        if not choices:
-            raise ProviderError("provider_error", "The provider returned no choices.")
-        message = choices[0].get("message") or {}
-        text = _extract_text(message.get("content"))
-        if not text and isinstance(message.get("refusal"), str):
-            text = message["refusal"]
+        text = _completion_payload(payload)
+        if not text.strip():
+            raise ProviderError("provider_empty_response", "The provider returned no text.")
         return text
 
     async def generate_image(self, config: ResolvedAIConfig, prompt: str) -> GeneratedImage:

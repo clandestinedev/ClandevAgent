@@ -1,17 +1,38 @@
-import {body, fail, handle, json} from './common.js';
+import {ApiError, body, errorCode, fail, handle, json} from './common.js';
 import {Store, memories} from './store.js';
 import {models} from './models.js';
 import {chats} from './chats.js';
 import {documents, processJob} from './documents.js';
 import {code} from './code.js';
 import {processRun} from './code-agent.js';
+import {visionQuota} from './vision.js';
 
-async function input(req) {
+async function input(req,isSourceUpload) {
   if (!['POST','PUT','PATCH'].includes(req.method)) return {};
-  if (!req.headers.get('content-type')?.startsWith('multipart/form-data')) return body(req);
-  if (Number(req.headers.get('content-length'))>21*1024*1024) fail(413,'file_too_large');
-  try { return Object.fromEntries(await req.formData()); }
-  catch { fail(400,'invalid_file'); }
+  const type=req.headers.get('content-type') || '';
+  if (!/^multipart\/form-data(?:\s*;|$)/i.test(type)) {
+    if (isSourceUpload) fail(415,'invalid_multipart');
+    return body(req);
+  }
+  const limit=21*1024*1024;
+  const sizeCode=isSourceUpload?'upload_body_limit':'file_too_large';
+  if (Number(req.headers.get('content-length'))>limit) fail(413,sizeCode);
+  if (!req.body) fail(400,isSourceUpload?'invalid_multipart':'invalid_file');
+  let size=0;
+  const bounded=req.body.pipeThrough(new TransformStream({transform(bytes,controller) {
+    size+=bytes.byteLength;
+    if (size>limit) { controller.error(new Error(sizeCode)); return; }
+    controller.enqueue(bytes);
+  }}));
+  try {
+    const multipart=await new Response(bounded,{headers:{'Content-Type':type}}).formData();
+    if (isSourceUpload && multipart.getAll('file').length!==1) fail(400,'file_part_missing');
+    return Object.fromEntries(multipart);
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    if (size>limit) fail(413,sizeCode);
+    fail(400,isSourceUpload?'invalid_multipart':'invalid_file');
+  }
 }
 
 export class Workspace {
@@ -25,6 +46,9 @@ export class Workspace {
   fetch(req) {
     return handle(async()=>{
       const url=new URL(req.url);
+      if (url.hostname==='internal' && url.pathname==='/__vision-quota' && req.method==='POST') {
+        return visionQuota(this.ctx.storage,this.env,req);
+      }
       if (url.pathname==='/health') {
         this.store.sql.exec('SELECT 1').one();
         return json({ok:true});
@@ -33,8 +57,26 @@ export class Workspace {
       const [kind,id]=path;
       const user=JSON.parse(decodeURIComponent(req.headers.get('X-Workspace-User')));
       const c={env:this.env,store:this.store,user,method:req.method,url,active:this.active,events:this.events,
+        requestId:req.headers.get('X-Document-Request-Id'),
         enqueue:(type,data)=>this.enqueue(type,data,user)};
-      const data=await input(req);
+      const isSourceUpload=kind==='files' && !id && req.method==='POST' && url.searchParams.get('kind')==='drop_source';
+      if (isSourceUpload) {
+        let stage='multipart';
+        try {
+          const data=await input(req,true);
+          c.documentStage=value=>{ stage=value; };
+          c.documentSignal=req.signal;
+          stage='validate';
+          const response=await documents(c,path,data);
+          console.info(JSON.stringify({event:'document_upload',id:c.requestId,stage:'ready',status:response.status}));
+          return response;
+        } catch (error) {
+          console.warn(JSON.stringify({event:'document_upload',id:c.requestId,stage,status:error.status || 500,
+            code:errorCode(error),exception:error.detail?.exception}));
+          throw error;
+        }
+      }
+      const data=await input(req,false);
       if (kind==='memories' && path.length<=2) return memories(c.store,c.method,id,data);
       if (kind==='ai-configs' && path.length<=2) return models(c,id,data);
       if (['chats','generations'].includes(kind)) return chats(c,path,data);

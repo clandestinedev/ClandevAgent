@@ -5,6 +5,9 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 
 
+DOCUMENT_EXECUTION = {"native": False, "extraction": "server_text", "ocr": False, "maxContextChars": 14000}
+
+
 @dataclass
 class ResolvedAIConfig:
     id: str

@@ -1,3 +1,4 @@
+import { attachmentIssue, imageRoute } from '@/lib/chat-vision';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
 import React, { useCallback, useRef, useState } from 'react';
@@ -72,12 +73,9 @@ export default function NewChatScreen() {
       setComposerError(t('chat.errorNoConfig'));
       return;
     }
-    if (pending.some(p=>p.kind==='image') && !models.selectedConfig?.capabilities.includes('vision')) {
-      setComposerError(t('chat.errorVision'));
-      return;
-    }
-    if (imageMode && pending.length) {
-      setComposerError(t('attachments.generation'));
+    const issue = attachmentIssue(models.selectedConfig,pending,imageMode);
+    if (issue) {
+      setComposerError(t(issue));
       return;
     }
     if (!content && pending.length === 0) {
@@ -234,6 +232,7 @@ export default function NewChatScreen() {
         onRetry={() => void models.load()}
       />
       <AttachmentPickerSheet
+        allowImages={!models.selectedConfig || imageRoute(models.selectedConfig).mode !== 'unavailable'}
         visible={attachOpen}
         onClose={() => setAttachOpen(false)}
         onPicked={(files, kind) => void handlePicked(files, kind)}

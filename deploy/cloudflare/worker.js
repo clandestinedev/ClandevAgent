@@ -1,9 +1,9 @@
 import { currentUser, profile } from './src/accounts.js';
-import { equal, fail, handle, json, mac } from './src/common.js';
+import { equal, fail, handle, json, mac, uuid } from './src/common.js';
 export { Accounts } from './src/accounts.js';
 export { Workspace } from './src/workspace.js';
 
-async function api(request, env) {
+async function api(request, env, documentRequestId) {
   const url = new URL(request.url);
   if (url.protocol !== 'https:') fail(400, 'https_required');
   if (url.pathname === '/health') return json({status:'ok', runtime:'workers'});
@@ -47,13 +47,20 @@ async function api(request, env) {
   }
   const internal = new Request(request);
   internal.headers.delete('Authorization');
+  internal.headers.delete('X-Document-Request-Id');
+  if (documentRequestId) internal.headers.set('X-Document-Request-Id',documentRequestId);
   internal.headers.set('X-Workspace-User',encodeURIComponent(JSON.stringify(user)));
   return env.WORKSPACES.getByName('user:' + user.id).fetch(internal);
 }
 
 export default {
   async fetch(request, env) {
-    const result = request.method === 'OPTIONS' ? new Response(null,{status:204}) : await handle(() => api(request,env));
+    const url=new URL(request.url);
+    const documentRoute=url.pathname.startsWith('/api/v1/drop-doc/') ||
+      url.pathname==='/api/v1/files' && url.searchParams.get('kind')==='drop_source';
+    const documentRequestId=documentRoute ? uuid() : null;
+    const result = request.method === 'OPTIONS' ? new Response(null,{status:204}) :
+      await handle(() => api(request,env,documentRequestId));
     const res = new Response(result.body,result);
     res.headers.set('Cache-Control','no-store');
     res.headers.set('X-Content-Type-Options','nosniff');
@@ -62,6 +69,13 @@ export default {
     res.headers.set('Access-Control-Allow-Origin','https://clandev.id');
     res.headers.set('Access-Control-Allow-Methods','GET, POST, PUT, PATCH, DELETE, OPTIONS');
     res.headers.set('Access-Control-Allow-Headers','Authorization, Content-Type, Accept, Accept-Language');
+    if (documentRequestId) {
+      res.headers.set('X-Request-Id',documentRequestId);
+      res.headers.set('Access-Control-Expose-Headers','X-Request-Id');
+      if (res.status===401 || res.status===403) console.info(JSON.stringify({
+        event:'document_request',id:documentRequestId,stage:'authorize',status:res.status,
+      }));
+    }
     return res;
   },
   async scheduled(_event, env) {

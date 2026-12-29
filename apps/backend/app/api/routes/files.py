@@ -6,7 +6,7 @@ import uuid
 from typing import Literal
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, Query, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile, status
 from sqlalchemy import or_, select
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -29,6 +29,7 @@ from app.services.documents.extract import (
     validate_extension,
 )
 from app.services.storage import get_storage
+from app.services.documents.source import SOURCE_MIME, parse_source, source_format
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/files", tags=["files"])
@@ -83,13 +84,30 @@ async def store_uploaded_file(
 
 @router.post("", response_model=StoredFileOut, status_code=status.HTTP_201_CREATED)
 async def upload_file(
+    request: Request,
     kind: Literal["attachment", "template", "drop_source"] = Query(default="attachment"),
+    upload_id: str | None = Query(default=None, pattern=r"^[A-Za-z0-9-]{16,96}$"),
+    original_name: str | None = Form(default=None, max_length=240),
     file: UploadFile = File(...),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> StoredFileOut:
-    data = await file.read(get_settings().max_upload_bytes + 1)
-    filename = file.filename or "file"
+    try:
+        if kind == "drop_source" and len((await request.form()).getlist("file")) != 1:
+            raise AppError(400, "file_part_missing", "Upload exactly one document.")
+        data = await file.read(get_settings().max_upload_bytes + 1)
+        filename = file.filename or "file"
+        mime = file.content_type
+    finally:
+        await file.close()
+    if kind == "drop_source":
+        try:
+            stored = await store_drop_source(db, user, original_name or filename, mime, data, upload_id)
+        except AppError as exc:
+            logger.info("Drop Doc upload rejected request_id=%s status=%s code=%s",
+                        getattr(request.state, "document_request_id", None), exc.status_code, exc.code)
+            raise
+        return StoredFileOut(**file_out(stored))
     if kind == "attachment":
         allowed = DOCUMENT_EXTS | IMAGE_EXTS
     else:
@@ -100,6 +118,56 @@ async def upload_file(
     await db.commit()
     await db.refresh(stored)
     return StoredFileOut(**file_out(stored))
+
+
+async def store_drop_source(
+    db: AsyncSession, user: User, filename: str, mime: str | None, data: bytes, upload_id: str | None,
+) -> StoredFile:
+    if not data:
+        raise AppError(400, "empty_file", "The uploaded file is empty.")
+    if len(data) > get_settings().max_upload_bytes:
+        raise AppError(413, "file_too_large", "The uploaded file is too large.")
+    owner = user.id
+    name = sanitize_filename(filename)
+    checksum = hashlib.sha256(data).hexdigest()
+    receipt = select(StoredFile).where(StoredFile.user_id == owner, StoredFile.upload_id == upload_id)
+
+    async def existing() -> StoredFile | None:
+        if not upload_id:
+            return None
+        old = await db.scalar(receipt)
+        if old and (old.sha256 != checksum or old.original_name != name or old.kind != "drop_source"):
+            raise conflict("upload_conflict", "That upload ID already identifies a different file.")
+        return old
+
+    if old := await existing():
+        return old
+    ext = source_format(name, mime)
+    document = await parse_source(data, ext)
+    if upload_id:
+        await db.execute(select(User.id).where(User.id == owner).with_for_update())
+        if old := await existing():
+            return old
+    key = f"users/{owner}/drop_source/{uuid.uuid4().hex}.{ext}"
+    storage = get_storage()
+    await storage.save(key, data, SOURCE_MIME[ext])
+    stored = StoredFile(user_id=owner, kind="drop_source", original_name=name, mime_type=SOURCE_MIME[ext],
+                        size_bytes=len(data), storage_key=key, sha256=checksum, upload_id=upload_id,
+                        document_data=document, extracted_text="\n".join(chunk["text"] for chunk in document["chunks"]))
+    db.add(stored)
+    try:
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        await storage.delete(key)
+        raise
+    await db.refresh(stored)
+    return stored
+
+
+@router.get("/drop-source-policy")
+async def drop_source_policy(_user: User = Depends(get_current_user)) -> dict[str, bool]:
+    return {"idempotent": True}
 
 
 @router.get("/{file_id}", response_model=StoredFileOut)
@@ -130,11 +198,14 @@ async def get_file_content(
         raise not_found("file_not_found", "File not found.")
     data = await get_storage().read(stored.storage_key)
     encoded_name = quote(stored.original_name, safe="")
+    disposition = "attachment" if stored.kind == "drop_source" else "inline"
     headers = {
-        "Content-Disposition": f"inline; filename*=UTF-8''{encoded_name}",
+        "Content-Disposition": f"{disposition}; filename*=UTF-8''{encoded_name}",
         "Cache-Control": "private, max-age=1800",
         "X-Content-Type-Options": "nosniff",
     }
+    if stored.kind == "drop_source":
+        headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
     return Response(content=data, media_type=stored.mime_type, headers=headers)
 
 

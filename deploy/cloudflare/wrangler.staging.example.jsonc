@@ -1,0 +1,34 @@
+{
+  "name": "clandevagent-api-staging",
+  "main": "worker.js",
+  "compatibility_date": "2026-08-01",
+  "compatibility_flags": ["nodejs_compat", "fetch_redirect_error"],
+  "ai": { "binding": "AI" },
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [
+    { "pattern": "agent-api-staging.clandev.id", "custom_domain": true }
+  ],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "clandevagent-staging",
+      "database_id": "00000000-0000-0000-0000-000000000000"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      { "name": "ACCOUNTS", "class_name": "Accounts" },
+      { "name": "WORKSPACES", "class_name": "Workspace" }
+    ]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Accounts", "Workspace"] }],
+  "ratelimits": [
+    { "name": "AUTH_LIMIT", "namespace_id": "0", "simple": { "limit": 20, "period": 60 } }
+  ],
+  "vars": {
+    "EMAIL_FROM": "replace-with-staging-sender@example.invalid",
+    "DEFAULT_AI_BASE_URL": "https://api.tokenrouter.com/v1",
+    "DEFAULT_AI_MODEL_ID": "deepseek/deepseek-v4.1-flash-1214-free"
+  }
+}

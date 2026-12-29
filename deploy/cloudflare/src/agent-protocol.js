@@ -1,5 +1,5 @@
 import { fail, field } from './common.js';
-import { projectPath, sensitive } from './projects.js';
+import { checkTree, projectPath, sensitive } from './projects.js';
 
 const invalid = () => fail(502, 'agent_protocol_error');
 
@@ -10,22 +10,28 @@ function checkedPath(raw) {
 }
 
 export function parsePlan(reply, key, files) {
-  const text = reply.trim().replace(/^```(?:json)?\s*\n([\s\S]*?)\n```$/i, '$1');
-  const result = JSON.parse(text);
+  const text = reply.trim().replace(/^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/i, '$1');
+  const parsed = JSON.parse(text);
+  const result = Array.isArray(parsed) && parsed.length ? {[key]:parsed} : parsed;
   const items = result?.[key];
   if (!Array.isArray(items) || items.length > 6) invalid();
   const summary = key === 'changes' ? 'explanation' : 'summary';
+  if (Object.keys(result).some(keyName=>keyName !== key && keyName !== summary)) invalid();
   const explanation = field(result[summary] ?? '', 6000, !items.length);
   const paths = new Set();
   const claim = path => {
     if (paths.has(path)) invalid();
     paths.add(path);
   };
+  const allowed = {create:['content','instruction'],update:['content','instruction'],delete:[],patch:['find','replace'],rename:['to']};
   const operations = items.map(item => {
     if (!item || typeof item.action !== 'string') invalid();
     const path = checkedPath(item.path);
     claim(path);
     const action = item.action;
+    if (!Object.hasOwn(allowed,action) ||
+        Object.keys(item).some(keyName=>!['action','path',...allowed[action]].includes(keyName))) invalid();
+    if (files.has(path) && sensitive(path,files.get(path))) fail(400,'invalid_path');
     if (action === 'delete') {
       if (!files.has(path)) invalid();
       return {action, path};
@@ -50,19 +56,30 @@ export function parsePlan(reply, key, files) {
       if (!source || typeof find !== 'string' || !find || typeof replace !== 'string' ||
           !source.includes(find) || source.indexOf(find) !== source.lastIndexOf(find)) invalid();
       const content = source.replace(find, () => replace);
-      if (content.length > 500000) invalid();
+      if (content.length > 500000 || content.includes('\0')) invalid();
       return {action, path, content};
     }
     if (!['create', 'update'].includes(action)) invalid();
     if (action === 'update' && !files.has(path)) invalid();
     if (action === 'create' && files.has(path)) invalid();
     if (key === 'changes' || item.content !== undefined) {
-      if (typeof item.content !== 'string' || item.content.length > 500000 || !item.content.trim()) invalid();
+      if (typeof item.content !== 'string' || item.content.length > 500000 || item.content.includes('\0') || !item.content.trim()) invalid();
       return {path, action, content:item.content};
     }
     if ((files.get(path)?.length || 0) > 24000) invalid();
     return {path, action, instruction:field(item.instruction ?? '', 2000, false)};
   });
+  const finalPaths = new Set(files.keys());
+  for (const op of operations) {
+    if (op.action === 'delete') finalPaths.delete(op.path);
+    else if (op.action === 'rename') {
+      for (const {from,target} of op.moves) {
+        finalPaths.delete(from);
+        finalPaths.add(target);
+      }
+    } else finalPaths.add(op.path);
+  }
+  checkTree(finalPaths);
   return {[summary]:explanation, [key]:operations};
 }
 

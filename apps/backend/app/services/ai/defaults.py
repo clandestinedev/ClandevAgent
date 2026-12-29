@@ -51,6 +51,8 @@ async def ensure_default_ai_config(db: AsyncSession, user: User) -> tuple[AIConf
     model_id = settings.default_ai_model_id.strip()
     capabilities = settings.default_ai_capability_list
     raw_base = settings.default_ai_base_url.strip().rstrip("/")
+    if raw_base == "https://api.tokenrouter.com/v1" and model_id == "deepseek/deepseek-v4.1-flash-1214-free":
+        capabilities = [capability for capability in capabilities if capability != "vision"]
 
     existing = (
         await db.execute(

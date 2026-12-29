@@ -58,24 +58,34 @@ def provider_message_from_body(body: bytes, api_key: str | None = None) -> str:
 
 def error_from_response(response: httpx.Response, api_key: str | None = None, provider: str = "AI") -> ProviderError:
     status = response.status_code
-    detail = provider_message_from_body(response.content, api_key)
-    if status in (401, 403):
+    if status == 401:
         return ProviderError("provider_auth_error", f"{provider} rejected the API key.", status_code=status)
+    if status in (402, 403):
+        return ProviderError("provider_forbidden", f"{provider} denied access or quota.", status_code=status)
     if status == 429:
         return ProviderError("provider_rate_limited", f"{provider} rate limit reached. Try again later.", status_code=status)
+    if status in (408, 504):
+        return ProviderError("provider_timeout", f"{provider} timed out.", status_code=status)
+    if status >= 500:
+        return ProviderError("provider_unavailable", f"{provider} is unavailable.", status_code=status)
+    if status == 400:
+        # Match only known feature names. Provider text can echo private input.
+        detail = provider_message_from_body(response.content[:16384], api_key).lower()
+        if "context" in detail and ("limit" in detail or "length" in detail):
+            return ProviderError("provider_context_limit", "Provider context limit exceeded.", status_code=status)
+        if any(token in detail for token in ("unsupported", "not supported", "does not support", "unknown parameter")):
+            feature = next((label for token, label in (
+                ("response_format", "structured"), ("tool", "tools"), ("image", "image"),
+            ) if token in detail), "parameter")
+            return ProviderError(f"provider_unsupported_{feature}", "The provider rejected the request feature.", status_code=status)
     if status == 404:
-        return ProviderError(
-            "provider_error",
-            f"{provider} endpoint or model was not found." + (f" {detail}" if detail else ""),
-            status_code=status,
-        )
-    suffix = f" {detail}" if detail else ""
-    return ProviderError("provider_error", f"{provider} returned HTTP {status}.{suffix}", status_code=status)
+        return ProviderError("provider_error", f"{provider} endpoint or model was not found.", status_code=status)
+    return ProviderError("provider_error", f"{provider} returned HTTP {status}.", status_code=status)
 
 
 def map_transport_error(exc: Exception, provider: str = "AI") -> ProviderError:
     if isinstance(exc, httpx.TimeoutException):
-        return ProviderError("provider_unreachable", f"{provider} timed out.")
+        return ProviderError("provider_timeout", f"{provider} timed out.")
     return ProviderError("provider_unreachable", f"{provider} could not be reached.")
 
 

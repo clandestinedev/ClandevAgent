@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { strFromU8, unzipSync } from 'fflate/browser';
 import { Miniflare, convertV4MiniflareOptions, FormData, Response } from 'miniflare';
+import { PDFDocument, StandardFonts } from 'pdf-lib';
 
 if (process.env.CLANDEV_WEB_TEST) {
   test('mobile web registration, workspace, creation and preview', {timeout:90000}, async()=>{
@@ -19,6 +20,10 @@ const directory = mkdtempSync(join(tmpdir(), 'clandev-worker-'));
 const codes = new Map();
 const origin = 'https://worker.test';
 let mf, session, modelId, ai;
+const liveProvider = process.env.CLANDEV_LIVE_TOKENROUTER === '1';
+const recordedPlan = process.env.CLANDEV_REPLAY_PLAN;
+const visionFixture = process.env.CLANDEV_LOCAL_VISION_TEST === '1';
+let visionInference;
 
 async function outbound(req) {
   const url = new URL(req.url);
@@ -30,9 +35,23 @@ async function outbound(req) {
     codes.set(to[0], text.match(/\b\d{6}\b/)[0]);
     return Response.json({ id: 'local' });
   }
+  if (liveProvider && url.origin === 'https://api.tokenrouter.com' && url.pathname === '/v1/chat/completions') {
+    const payload = await req.json();
+    assert.equal(payload.model, 'deepseek/deepseek-v4.1-flash-1214-free');
+    // Only the explicit live test enters this branch. It submits a synthetic workspace.
+    const live = await fetch(url,{method:'POST',headers:{
+      Authorization:'Bearer '+process.env.CLANDEV_LIVE_PROVIDER_KEY,'Content-Type':'application/json',
+    },body:JSON.stringify(payload),redirect:'error',signal:AbortSignal.timeout(75000)});
+    return new Response(live.body,{status:live.status,headers:{'Content-Type':live.headers.get('content-type') || '',
+      'Retry-After':live.headers.get('retry-after') || ''}});
+  }
+  if (visionFixture && url.hostname === 'vision-fixture.test') {
+    return Response.json(await visionInference(await req.json()));
+  }
   if (url.hostname === 'model.test' && ai) {
-    const { messages, stream } = await req.json();
-    const content = await ai(messages);
+    const payload = await req.json();
+    const { messages, stream } = payload;
+    const content = await ai(messages,payload);
     if (content instanceof Response) return content;
     if (!stream) return Response.json({ choices: [{ message: { content } }] });
     const chunks = [content.slice(0, 4), content.slice(4)];
@@ -48,16 +67,37 @@ before(async () => {
     env: { ...process.env, WRANGLER_SEND_METRICS: 'false', WRANGLER_HIDE_BANNER: 'true',
       WRANGLER_LOG_PATH: join(directory, 'build.log') },
   });
-  mf = new Miniflare(convertV4MiniflareOptions({
-    cf: false, modules: true, scriptPath: join(directory, 'worker.js'), modulesRoot: directory,
+  if (visionFixture) {
+    writeFileSync(join(directory,'vision-worker.js'),`
+      import worker,{Workspace as Base,Accounts} from './worker.js';
+      export {Accounts};
+      export class Workspace extends Base {
+        constructor(ctx,env) {
+          const AI = {run:async (model,payload) => (await fetch('https://vision-fixture.test/run',{
+            method:'POST',body:JSON.stringify({model,payload})
+          })).json()};
+          super(ctx,{...env,AI});
+        }
+      }
+      export default worker;
+    `);
+  }
+  const options = convertV4MiniflareOptions({
+    cf: false,
+    modules: visionFixture ? ['vision-worker.js','worker.js'].map(path=>({type:'ESModule',path:join(directory,path)})) : true,
+    scriptPath: join(directory,'worker.js'), modulesRoot: directory,
     compatibilityDate: config.compatibility_date, compatibilityFlags: config.compatibility_flags,
     durableObjects: Object.fromEntries(config.durable_objects.bindings.map(({ name, class_name }) =>
       [name, { className: class_name, useSQLite: true }])),
     d1Databases: ['DB'], ratelimits: { AUTH_LIMIT: { namespace_id: '1', simple: { limit: 100, period: 60 } } },
     bindings: { ...config.vars, WORKSPACE_KEY: 'local-test-only', RESEND_API_KEY: 'local-test-only',
-      DEFAULT_AI_BASE_URL: 'https://model.test/v1', DEFAULT_AI_API_KEY: 'local-test-only' },
+      ...(visionFixture && {FREE_VISION_DAILY_IMAGES:'3'}),
+      ...(liveProvider && process.env.CLANDEV_LIVE_AGENT_MODE && {DEFAULT_AI_AGENT_MODE:process.env.CLANDEV_LIVE_AGENT_MODE}),
+      DEFAULT_AI_BASE_URL: liveProvider ? 'https://api.tokenrouter.com/v1' : 'https://model.test/v1',
+      DEFAULT_AI_API_KEY: 'local-test-only' },
     outboundService: outbound,
-  }));
+  });
+  mf = new Miniflare(options);
   const db = await mf.getD1Database('DB');
   const sql = readFileSync('migrations/0001_accounts.sql', 'utf8');
   await db.batch(sql.split(';').filter(s => s.trim()).map(s => db.prepare(s)));
@@ -267,6 +307,57 @@ test('Drop Doc maps an uploaded file and exports a downloadable document', { tim
   assert.match(copy.extracted_text_preview, /Dina/);
 });
 
+test('Drop Doc preserves PDF pages, native filenames and private follow-up context', {timeout:20000}, async()=>{
+  const pdf=await PDFDocument.create();
+  const font=await pdf.embedFont(StandardFonts.Helvetica);
+  pdf.addPage().drawText('Reference DOC-QA-2748',{font,size:18,x:20,y:700});
+  pdf.addPage().drawText('Page two count is 51',{font,size:18,x:20,y:700});
+  const bytes=await pdf.save();
+  const name='工場の安全点検と設備検証'.repeat(5)+'.pdf';
+  const path='/files?kind=drop_source&upload_id=document-fixture-2026-0001';
+  const upload=()=>{
+    const form=new FormData();
+    form.append('file',new File([bytes],'document.pdf',{type:'application/pdf'}));
+    form.append('original_name',name);
+    return form;
+  };
+  const received=await send(path,'POST',upload());
+  assert.equal(received.status,201);
+  assert.match(received.headers.get('x-request-id'),/^[a-f\d-]{36}$/);
+  const file=await received.json();
+  assert.equal(file.original_name,name);
+  assert.equal(file.document.page_count,2);
+  assert.equal('document_chunks' in file,false);
+  assert.equal((await request(path,'POST',upload(),201)).id,file.id);
+  const other=await register('document-isolation@example.test');
+  await request('/files/'+file.id,'GET',undefined,404,other.access_token);
+  ai = messages=>{
+    const {source}=JSON.parse(messages.at(-1).content);
+    assert.deepEqual(source.map(chunk=>chunk.reference),['Page 1','Page 2']);
+    assert.match(source[0].text,/DOC-QA-2748/);
+    assert.match(source[1].text,/51/);
+    return JSON.stringify({sections:[{block_ids:['b0'],content:'Reference DOC-QA-2748 [D1]',source_excerpt:'invented quote'}]});
+  };
+  const job=await request('/drop-doc/jobs','POST',{source_file_id:file.id,model_config_id:modelId},202);
+  const jobPath='/drop-doc/jobs/'+job.id;
+  let state=job;
+  for (let i=0;i<40 && state.status!=='ready' && state.status!=='failed';i++) {
+    await new Promise(resolve=>setTimeout(resolve,100));
+    state=await request(jobPath);
+  }
+  assert.equal(state.status,'ready',state.error);
+  assert.equal(state.result.sections[0].source_excerpt,null);
+  ai = messages=>{
+    const {excerpts}=JSON.parse(messages.at(-1).content);
+    assert.match(excerpts.find(item=>item.reference==='Page 2').text,/51/);
+    return '51 [D2] [D999]';
+  };
+  const answer=await request(jobPath+'/questions','POST',{question:'What count is on page two?'},201);
+  assert.equal(answer.answer.trim(),'51 [D2]');
+  assert.equal((await request(jobPath)).questions[0].id,answer.id);
+  await request(jobPath+'/questions','POST',{question:'What count?'},404,other.access_token);
+});
+
 test('custom model supports chat fallback and keeps the API key out of responses', { timeout: 15000 }, async () => {
   const input = {
     name: 'Local', provider: 'openai_compatible', base_url: 'https://model.test/v1',
@@ -452,4 +543,130 @@ test('vision gate, image signature, multipart documents, inference payload, hist
   await request('/files/'+image.id,'DELETE',undefined,409);
   await readEvents(await send(path,'POST',{...input,attachment_ids:[]}));
   assert.deepEqual(payload[1].content,content);
+});
+
+test('provider flower project stages, applies, checks and reverts the actual reply',
+  {skip:!liveProvider && !recordedPlan,timeout:300000}, async()=>{
+    if (liveProvider) assert.ok(process.env.CLANDEV_LIVE_PROVIDER_KEY);
+    else ai=()=>readFileSync(recordedPlan,'utf8');
+    const {path,root} = await startRun('coba buatin sample html dengan animasi bunga mekar.','blank');
+    await readEvents(await send(path+'/events'));
+    const run = await request(path);
+    const metadata = run.logs.map(({scope,stage,strategy,provider,model,parameters,code,provider_code,http_status,duration_ms,output_tokens,reasoning_tokens})=>
+      ({scope,stage,strategy,provider,model,parameters,code,provider_code,http_status,duration_ms,output_tokens,reasoning_tokens}));
+    console.log(JSON.stringify({status:run.status,error:run.error,iterations:run.iterations,metadata}));
+    assert.equal(run.status,'waiting_approval');
+    assert.ok(run.steps.some(step=>step.activity==='testing' && step.status==='completed'));
+    const before = await request(root+'/files');
+    const setUrl = '/code/changesets/'+run.changeset_id;
+    await request(setUrl+'/apply','POST',{});
+    const files = await request(root+'/files');
+    for (const target of ['index.html','styles.css','app.js']) {
+      assert.ok(files.find(file=>file.path===target)?.content,target);
+    }
+    if (process.env.CLANDEV_LIVE_OUTPUT) {
+      mkdirSync(process.env.CLANDEV_LIVE_OUTPUT,{recursive:true});
+      for (const target of ['index.html','styles.css','app.js']) {
+        writeFileSync(join(process.env.CLANDEV_LIVE_OUTPUT,target),files.find(file=>file.path===target).content);
+      }
+    }
+    await request(setUrl+'/undo','POST',{});
+    assert.deepEqual((await request(root+'/files')).map(f=>[f.path,f.content]),before.map(f=>[f.path,f.content]));
+  });
+
+test('auxiliary image route preserves real bytes, history and quota across text fallback',
+  {skip:!visionFixture,timeout:15000}, async()=>{
+    const model = await request('/ai-configs/'+modelId);
+    assert.equal(model.execution.image.mode,'auxiliary');
+    const bytes = readFileSync('../../apps/mobile/assets/brand/clandev-mark.png');
+    const upload = async name => {
+      const form = new FormData();
+      form.append('file',new File([bytes],name));
+      return request('/files?kind=attachment','POST',form,201);
+    };
+    const first = await upload('test-picture.png');
+    const second = await upload('test-picture-2.png');
+    const chat = await request('/chats','POST',{},201);
+    const root = '/chats/'+chat.id;
+    const observation = 'Synthetic observation used only by the integration fixture';
+    const fallbackModel = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
+    const assertTextContext = messages => {
+      const transcript = JSON.stringify(messages);
+      assert.ok(!transcript.includes('data:image/'));
+      assert.ok(transcript.includes(observation));
+    };
+    let calls = 0;
+    let fallbackCalls = 0;
+    visionInference = ({model,payload})=>{
+      if (model === fallbackModel) {
+        fallbackCalls++;
+        assertTextContext(payload.messages);
+        return {response:'Fixture fallback answer'};
+      }
+      assert.equal(model,'@cf/meta/llama-3.2-11b-vision-instruct');
+      assert.equal(payload.image,'data:image/png;base64,'+bytes.toString('base64'));
+      assert.ok(payload.messages[1].content);
+      calls++;
+      if (calls === 3) return {response:''};
+      return {response:observation};
+    };
+    ai = messages => {
+      assertTextContext(messages);
+      return 'Fixture answer';
+    };
+    const sent = await readEvents(await send(root+'/messages','POST',{
+      config_id:modelId,content:'',attachment_ids:[first.id,second.id],
+    }));
+    assert.ok(sent.some(item=>item.event==='activity' && item.stage==='analyzing_images'));
+    const done = sent.find(item=>item.event==='done').message;
+    assert.equal(done.vision_route.mode,'auxiliary');
+    assert.equal(calls,2);
+    const redo = await readEvents(await send(root+'/regenerate','POST',{config_id:modelId,message_id:done.id}));
+    assert.equal(redo.find(item=>item.event==='done').message.status,'complete');
+    assert.equal(calls,2);
+    let primaryCalls = 0;
+    ai = messages => {
+      primaryCalls++;
+      assertTextContext(messages);
+      return Response.json({error:{code:'bad_response_status_code'}},{status:429});
+    };
+    const followUp = await readEvents(await send(root+'/messages','POST',{
+      config_id:modelId,content:'Follow up on the images.',
+    }));
+    const reply = followUp.find(item=>item.event==='done').message;
+    assert.equal(reply.status,'complete');
+    assert.equal(reply.content,'Fixture fallback answer');
+    assert.deepEqual(reply.fallback_route,{provider:'workers_ai',model:fallbackModel});
+    assert.equal(primaryCalls,1);
+    assert.equal(fallbackCalls,1);
+    assert.equal(calls,2);
+    assert.ok(!(await request(root)).messages.some(message=>Object.hasOwn(message,'visual_context')));
+    const third = await upload('test-picture-3.png');
+    const failure = await readEvents(await send(root+'/messages','POST',{
+      config_id:modelId,content:'Try this image',attachment_ids:[third.id],
+    }));
+    const failed = failure.find(item=>item.event==='done').message;
+    assert.equal(failed.error_text,'vision_incomplete');
+    const quota = await readEvents(await send(root+'/regenerate','POST',{config_id:modelId,message_id:failed.id}));
+    assert.equal(quota.find(item=>item.event==='done').message.error_text,'vision_quota_exceeded');
+    assert.equal(calls,3);
+  });
+
+test('attachment upload id is scoped and idempotent without duplicate file records',async()=>{
+  const path = '/files?kind=attachment&upload_id=fixture-unique-upload-0001';
+  const form = (text)=>{
+    const data = new FormData();
+    data.append('file',new File([text],'notes.txt'));
+    return data;
+  };
+  const first = await request(path,'POST',form('content'),201);
+  const repeated = await request(path,'POST',form('content'),201);
+  assert.equal(first.id,repeated.id);
+  assert.equal('upload_id' in repeated,false);
+  assert.equal((await request(path,'POST',form('other content'),409)).code,'upload_conflict');
+  const other = await register('upload@example.test');
+  const otherFile = await request(path,'POST',form('content'),201,other.access_token);
+  assert.notEqual(otherFile.id,first.id);
+  await request('/files/'+first.id,'DELETE',undefined,204);
+  await request('/files/'+otherFile.id,'DELETE',undefined,204,other.access_token);
 });

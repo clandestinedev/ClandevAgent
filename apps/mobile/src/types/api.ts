@@ -36,6 +36,15 @@ export interface EmailCodeRequestResponse {
   resend_after: number;
 }
 
+export interface ImageExecution {
+  mode: 'native' | 'auxiliary' | 'unavailable';
+  provider?: string;
+  model?: string;
+  maxImages?: number;
+  maxBytes?: number;
+  mimeTypes?: string[];
+}
+
 export interface AIConfig {
   id: string;
   name: string;
@@ -45,6 +54,11 @@ export interface AIConfig {
   capabilities: CapabilityId[];
   has_api_key: boolean;
   is_system?: boolean;
+  execution?: {
+    image?: ImageExecution;
+    documents?: { native: boolean; extraction: 'server_text'; ocr: boolean; maxContextChars: number };
+    contextTokens?: number | null;
+  };
   created_at: string;
   updated_at: string;
 }
@@ -80,6 +94,16 @@ export interface StoredFile {
   kind: StoredFileKind;
   created_at: string;
   content_url?: string;
+  document?: {
+    format: string;
+    extracted_chars: number;
+    chunk_count: number;
+    page_count?: number;
+    empty_pages?: number;
+    sheet_count?: number;
+    slide_count?: number;
+    has_images?: boolean;
+  } | null;
 }
 
 export interface AttachmentRef {
@@ -108,6 +132,7 @@ export type ActivityStage =
   | 'writing'
   | 'generating'
   | 'generating_image'
+  | 'analyzing_images'
   | 'planning'
   | 'reviewing'
   | 'reading_files'
@@ -143,6 +168,8 @@ export type MessageRole = 'user' | 'assistant';
 export type MessageStatus = 'complete' | 'stopped' | 'error';
 
 export interface Message {
+  fallback_route?: { provider: string; model: string };
+  vision_route?: { mode: 'native' | 'auxiliary'; provider: string; model: string };
   id: string;
   chat_id: string;
   role: MessageRole;
@@ -237,13 +264,26 @@ export interface DropDocJob {
   progress: number;
   error: string | null;
   source_file: StoredFile;
-  template_id: string;
+  template_id: string | null;
   template_name: string;
   model_config_id: string;
   result: DropDocResult | null;
+  coverage?: DocumentCoverage | null;
+  references?: DocumentReference[];
+  questions?: DocumentQuestion[];
   created_at: string;
   updated_at: string;
 }
+
+export type DocumentCoverage = { selected: number; total: number };
+export type DocumentReference = { id: string; reference: string };
+export type DocumentQuestion = {
+  id: string;
+  question: string;
+  answer: string;
+  references: DocumentReference[];
+  coverage: DocumentCoverage;
+};
 
 export interface Starter {
   id:string;
@@ -335,6 +375,13 @@ export interface CodeAgentFileChange {
 }
 
 export interface CodeAgentLogEntry {
+  model?: string;
+  strategy?: string;
+  stage?: string;
+  parameters?: string[];
+  provider_code?: string;
+  output_tokens?: number;
+  reasoning_tokens?: number;
   provider?: string;
   http_status?: number;
   duration_ms?: number;

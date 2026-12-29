@@ -1,9 +1,10 @@
 import {Buffer} from 'node:buffer';
 import ipaddr from 'ipaddr.js';
 import {empty, fail, field, json, mac, uuid} from './common.js';
+import {conversationCharacters, modelProfile, workerModel} from './model-capabilities.js';
+import {readCompletion, readProviderError} from './provider-response.js';
 
 const providers = ['openai_compatible','anthropic','gemini'];
-const workerModel = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
 const capabilities = ['streaming','vision','web_search','image_generation','code','agent_tools'];
 
 function publicIP(ip) {
@@ -41,22 +42,24 @@ async function secret(env, user, config, value, decrypt = false) {
 
 function builtin(c) {
   const useWorker = !c.env.DEFAULT_AI_API_KEY;
-  return {
+  const model = {
     id: c.user.id, is_system:true, name:'Clandev Free', provider:'openai_compatible', has_api_key:true,
     model_id:useWorker ? workerModel : c.env.DEFAULT_AI_MODEL_ID,
     base_url:useWorker ? 'https://api.cloudflare.com' : c.env.DEFAULT_AI_BASE_URL,
     capabilities:['streaming','code','agent_tools'], created_at:c.user.created_at, updated_at:c.user.created_at,
   };
+  const execution = modelProfile(c.env, {...model, apiKey:c.env.DEFAULT_AI_API_KEY});
+  return {...model, execution, capabilities:execution.image.mode === 'auxiliary' ? [...model.capabilities,'vision'] : model.capabilities};
 }
-const view = ({cipher, ...safe}) => safe;
+const view = (env, {cipher, ...safe}) => ({...safe, execution:modelProfile(env,safe)});
 export async function resolveModel(c,id) {
   if (id===c.user.id) return {...builtin(c),apiKey:c.env.DEFAULT_AI_API_KEY};
   const row = c.store.get('ai_config',field(id,64));
-  return {...view(row),apiKey:await secret(c.env,c.user,row,row.cipher,true)};
+  return {...view(c.env,row),apiKey:await secret(c.env,c.user,row,row.cipher,true)};
 }
 export async function models(c, id, data) {
   const {method,store,user,env} = c;
-  if (!id && method==='GET') return json([builtin(c),...store.list('ai_config').map(view)]);
+  if (!id && method==='GET') return json([builtin(c),...store.list('ai_config').map(row=>view(env,row))]);
   const test = method==='POST' && id==='test';
   const key = test ? data.id : id;
   if (key===user.id) {
@@ -64,7 +67,7 @@ export async function models(c, id, data) {
     fail(403,'system_config_locked');
   }
   const old = key && store.get('ai_config',field(key,64));
-  if (old && method==='GET') return json(view(old));
+  if (old && method==='GET') return json(view(env,old));
   if (old && method==='DELETE') {
     store.del('ai_config',key);
     return empty();
@@ -81,12 +84,12 @@ export async function models(c, id, data) {
   if (data.api_key) row.cipher = await secret(env,user,row,field(data.api_key,500));
   else if (!old || old.base_url!==row.base_url || old.provider!==row.provider) fail(400,'missing_api_key');
   if (test) {
-    const model = {...view(row),apiKey:await secret(env,user,row,row.cipher,true)};
+    const model = {...view(c.env,row),apiKey:await secret(env,user,row,row.cipher,true)};
     const start = Date.now();
     await complete(c,model,'Respond briefly.',[{role:'user',content:'ping'}]);
     return json({ok:true,message:'OK',latency_ms:Date.now()-start});
   }
-  return json(view(store.put('ai_config',row)),old?200:201);
+  return json(view(env,store.put('ai_config',row)),old?200:201);
 }
 
 export function system(c) {
@@ -107,132 +110,161 @@ async function post(url,headers,payload,signal) {
     signal?.throwIfAborted();
     fail(502,timeout.aborted ? 'provider_timeout' : 'provider_unreachable');
   }
-  if (!res.ok) {
-    await res.body?.cancel();
-    fail(502,[401,403].includes(res.status)?'provider_auth_error':res.status===429?'provider_rate_limited':'provider_error',
-      {http_status:res.status,retry_after:Number(res.headers.get('retry-after')) || 0});
-  }
+  if (!res.ok) await readProviderError(res);
   return res;
 }
 
-function formatted(m, provider) {
-  const images = m.images || [];
-  if (provider==='gemini') return {role:m.role==='assistant'?'model':'user',parts:[
-    {text:m.content},...images.map(x=>({inlineData:x}))]};
-  if (!images.length) return {role:m.role,content:m.content};
-  return {role:m.role,content:[{type:'text',text:m.content},...images.map(x=>provider==='anthropic'?
-    {type:'image',source:{type:'base64',media_type:x.mimeType,data:x.data}}:
-    {type:'image_url',image_url:{url:'data:'+x.mimeType+';base64,'+x.data}})]};
+function formatted(message, provider) {
+  const images = message.images || [];
+  if (provider === 'gemini') return {role:message.role === 'assistant' ? 'model' : 'user', parts:[
+    {text:message.content}, ...images.map(({mimeType,data}) => ({inlineData:{mimeType,data}})),
+  ]};
+  if (!images.length) return {
+    role:message.role, content:message.content,
+    ...(message.tool_calls && {tool_calls:message.tool_calls}),
+    ...(message.tool_call_id && {tool_call_id:message.tool_call_id}),
+    ...(message.reasoning_content && {reasoning_content:message.reasoning_content}),
+  };
+  const content = images.map(({mimeType,data}) => provider === 'anthropic' ?
+    {type:'image',source:{type:'base64',media_type:mimeType,data}} :
+    {type:'image_url',image_url:{url:'data:'+mimeType+';base64,'+data}});
+  if (message.content) content.unshift({type:'text',text:message.content});
+  return {role:message.role,content};
 }
-function extract(data) {
-  if (!data || typeof data !== 'object') fail(502,'provider_format');
-  if (data.error || data.type==='error') fail(502,'provider_error');
-  const choice = data.choices?.[0];
-  if (choice?.finish_reason==='length' || data.candidates?.[0]?.finishReason==='MAX_TOKENS' ||
-    data.delta?.stop_reason==='max_tokens' || data.stop_reason==='max_tokens') fail(502,'output_truncated');
-  const delta = data.response ?? choice?.delta?.content ?? choice?.message?.content ?? data.delta?.text;
-  if (typeof delta==='string') return delta;
-  const parts = data.candidates?.[0]?.content?.parts || data.content || delta;
-  return Array.isArray(parts) ? parts.filter(p=>!p.thought && (!p.type || p.type==='text'))
-    .map(p=>p.text || '').join('') : '';
+
+const recoverableProvider = new Set(['provider_rate_limited','provider_unreachable','provider_timeout',
+  'provider_format','provider_invalid_json','provider_invalid_envelope','provider_empty_response',
+  'provider_unavailable','provider_unexpected_tools']);
+
+function fitHistory(history) {
+  let remaining = conversationCharacters;
+  const result = [];
+  for (let index = history.length - 1; index >= 0; index--) {
+    const message = history[index];
+    const size = (message.content?.length || 0) + JSON.stringify(message.tool_calls || []).length +
+      (message.reasoning_content?.length || 0);
+    if (size > remaining) {
+      if (!result.length || message.role === 'tool' || message.tool_calls) fail(413,'provider_context_limit');
+      break;
+    }
+    result.push(message);
+    remaining -= size;
+  }
+  return result.reverse();
 }
-export async function complete(c,model,prompt,history,onDelta,signal) {
+
+export async function complete(c,model,prompt,history,onDelta,signal,options = {}) {
+  const strategy = options.strategy || 'text';
+  const inputs = fitHistory(history);
+  const hasImages = inputs.some(message => message.images?.length);
+  const profile = modelProfile(c.env,model);
+  if (hasImages && profile.image.mode !== 'native') fail(400,'vision_not_supported');
+  if (strategy !== 'text' && strategy !== profile.strategy) fail(400,'provider_unsupported_parameter');
   let started = false;
   const notify = onDelta && (text => {
     started = true;
     return onDelta(text);
   });
   let target = model;
-  for (let attempt=0; ; attempt++) {
+  let activeStrategy = strategy;
+  for (let attempt=0; attempt<2; attempt++) {
     signal?.throwIfAborted();
-    const timer = AbortSignal.timeout(c.trace ? 240000 : 150000);
+    const timer = AbortSignal.timeout(c.trace ? 90000 : 120000);
     const requestSignal = signal ? AbortSignal.any([timer,signal]) : timer;
     const provider = target.is_system && !target.apiKey ? 'workers_ai' : target.provider;
     const start = Date.now();
-    c.trace?.({provider,attempt});
+    const meta = {provider, model:target.is_system ? target.model_id : undefined, attempt, strategy:activeStrategy};
     try {
-      const result = await completion(c,target,prompt,history,notify,requestSignal);
+      const result = await completion(c,target,prompt,inputs,notify,requestSignal,activeStrategy,options,meta);
       requestSignal.throwIfAborted();
-      c.trace?.({provider,attempt,elapsed:Date.now()-start});
+      c.trace?.({...meta,stage:'complete',elapsed:Date.now()-start});
+      if (target !== model) c.onFallback?.({provider,model:target.model_id});
       return result;
     } catch (err) {
       signal?.throwIfAborted();
-      const code = timer.aborted || err.name==='TimeoutError' ? 'provider_timeout' :
-        err instanceof SyntaxError ? 'provider_format' : err instanceof TypeError ? 'provider_unreachable' : err.code;
+      const code = timer.aborted || err.name === 'TimeoutError' ? 'provider_timeout' :
+        err.name === 'TypeError' && !err.code ? 'provider_unreachable' : err.code;
       const status = err.detail?.http_status;
-      const fallback = target.is_system && target.apiKey && c.env.AI;
-      const transient = ['provider_rate_limited','provider_unreachable','provider_timeout','provider_format'].includes(code)
-        || (code==='provider_error' && (!status || status>=500));
-      const retry = !started && !attempt && (fallback ? transient || ['provider_auth_error','provider_error'].includes(code)
-        : c.trace && transient && !(err.detail?.retry_after>10));
-      c.trace?.({provider,attempt,elapsed:Date.now()-start,code:code||'internal_error',status,retry:!!retry});
+      const thinkingRejected = code === 'provider_unsupported_parameter' && err.detail?.parameter === 'thinking' && !c.omitThinking;
+      const compatible = activeStrategy === 'text' || options.allowTextFallback;
+      const fallback = compatible && !hasImages && target.is_system && target.apiKey && c.env.AI;
+      const transient = recoverableProvider.has(code) || (code === 'provider_error' && (!status || status >= 500));
+      const retry = !started && !attempt && (thinkingRejected || (fallback ? transient || ['provider_auth_error','provider_forbidden','provider_error'].includes(code)
+        : c.trace && transient && !['provider_empty_response','provider_invalid_json','provider_invalid_envelope','provider_unexpected_tools'].includes(code)
+          && !(err.detail?.retry_after > 8)));
+      c.trace?.({...meta,stage:err.detail?.stage || 'request',elapsed:Date.now()-start,
+        code:code || 'internal_error',providerCode:err.detail?.provider_code,status,retry:!!retry,
+        outputTokens:err.detail?.output_tokens,reasoningTokens:err.detail?.reasoning_tokens});
       if (!retry) {
-        if (code && code!==err.code) fail(502,code);
+        if (code && code !== err.code) fail(502,code);
         throw err;
       }
-      if (fallback) target={...model,model_id:workerModel,apiKey:null};
-      else await new Promise(resolve=>setTimeout(resolve,
-        status===429 ? Math.max(3000,(err.detail?.retry_after || 0)*1000) : 500));
+      if (thinkingRejected) c.omitThinking = true;
+      else if (fallback) {
+        target = {...model, model_id:workerModel, apiKey:null};
+        activeStrategy = 'text';
+      } else await abortable(new Promise(resolve=>setTimeout(resolve,
+        status === 429 ? Math.max(1000,(err.detail?.retry_after || 0)*1000) : 500)),requestSignal);
     }
   }
 }
-async function completion(c,model,prompt,history,onDelta,signal) {
+
+export async function abortable(promise, signal) {
+  signal.throwIfAborted();
+  let cancel;
+  try {
+    return await Promise.race([promise,new Promise((_,reject)=>{
+      cancel = () => reject(signal.reason);
+      signal.addEventListener('abort',cancel,{once:true});
+    })]);
+  } finally { signal.removeEventListener('abort',cancel); }
+}
+
+async function completion(c,model,prompt,history,onDelta,signal,strategy,options,meta) {
   const {apiKey,provider,model_id} = model;
-  const messages=history.map(x=>formatted(x,provider));
-  const streaming=!!onDelta && model.capabilities.includes('streaming');
+  const profile = modelProfile(c.env,model);
+  const messages = history.map(x=>formatted(x,provider));
+  const streaming = !!onDelta && profile.streaming && strategy === 'text';
   let res;
+  const report = payload => c.trace?.({...meta,stage:'request',parameters:Object.keys(payload)});
   if (model.is_system && !apiKey) {
     if (!c.env.AI) fail(503,'provider_unreachable');
-    signal?.throwIfAborted();
+    const payload = {messages:[{role:'system',content:prompt},...messages],stream:streaming,max_tokens:profile.maxOutputTokens};
+    report(payload);
     let out;
     try {
-      const request=c.env.AI.run(model_id,{messages:[{role:'system',content:prompt},...messages],stream:streaming,max_tokens:4096});
-      out=await Promise.race([request,new Promise((_,reject)=>
-        signal.addEventListener('abort',()=>reject(signal.reason),{once:true}))]);
-    } catch { fail(502,'provider_unreachable'); }
-    signal?.throwIfAborted();
-    res=out instanceof ReadableStream ? new Response(out,{headers:{'Content-Type':'text/event-stream'}}) : Response.json(out);
+      out = await abortable(c.env.AI.run(model_id,payload),signal);
+    } catch (err) {
+      signal.throwIfAborted();
+      const status = Number(err?.status);
+      fail(502,status === 429 ? 'provider_rate_limited' : 'provider_unavailable',
+        {stage:'binding',http_status:Number.isInteger(status) ? status : undefined});
+    }
+    res = out instanceof ReadableStream ? new Response(out,{headers:{'Content-Type':'text/event-stream'}}) : Response.json(out);
   } else {
     const root = model.base_url.replace(/\/(chat\/completions|images\/generations|models|messages)\/?$/,'');
-    if (provider==='gemini') {
+    if (provider === 'gemini') {
       const suffix = streaming ? ':streamGenerateContent?alt=sse' : ':generateContent';
-      res=await post(root+'/models/'+encodeURIComponent(model_id.replace(/^models\//,''))+suffix,
-        {'x-goog-api-key':apiKey},{systemInstruction:{parts:[{text:prompt}]},contents:messages},signal);
-    } else if (provider==='anthropic') {
-      res=await post(root+'/messages',{'x-api-key':apiKey,'anthropic-version':'2023-06-01'},
-        {system:prompt,messages,model:model_id,max_tokens:4096,stream:streaming},signal);
+      const payload = {systemInstruction:{parts:[{text:prompt}]},contents:messages};
+      report(payload);
+      res = await post(root+'/models/'+encodeURIComponent(model_id.replace(/^models\//,''))+suffix,
+        {'x-goog-api-key':apiKey},payload,signal);
+    } else if (provider === 'anthropic') {
+      const payload = {system:prompt,messages,model:model_id,max_tokens:profile.maxOutputTokens,stream:streaming};
+      report(payload);
+      res = await post(root+'/messages',{'x-api-key':apiKey,'anthropic-version':'2023-06-01'},payload,signal);
     } else {
-      res=await post(root+'/chat/completions',{Authorization:'Bearer '+apiKey},
-        {messages:[{role:'system',content:prompt},...messages],model:model_id,stream:streaming,
-          ...(model.is_system && c.trace && model_id.startsWith('deepseek/') ? {thinking:{type:'disabled'}} : {})},signal);
+      const payload = {messages:[{role:'system',content:prompt},...messages],model:model_id,stream:streaming,
+        ...(profile.maxOutputTokens && {max_tokens:c.trace && profile.agentOutputTokens ? profile.agentOutputTokens : profile.maxOutputTokens}),
+        ...(c.trace && profile.disableThinkingForAgent && !c.omitThinking && {thinking:{type:'disabled'}}),
+        ...(strategy === 'json_object' && {response_format:{type:'json_object'}}),
+        ...(strategy === 'native_tools' && {tools:options.tools,tool_choice:'auto'})};
+      report(payload);
+      res = await post(root+'/chat/completions',{Authorization:'Bearer '+apiKey},payload,signal);
     }
   }
-  let result='';
-  const emit=async text=>{
-    if (!text) return;
-    if (result.length+text.length>500000) fail(502,'provider_error');
-    result+=text;
-    await onDelta?.(text);
-  };
-  if (res.headers.get('content-type')?.includes('text/event-stream')) {
-    let pending='';
-    const line=async raw=>{
-      if (!raw.startsWith('data:')) return;
-      const text=raw.slice(5).trim();
-      if (text && text!=='[DONE]') await emit(extract(JSON.parse(text)));
-    };
-    const decoder=new TextDecoder();
-    for await (const chunk of res.body) {
-      signal.throwIfAborted();
-      const lines=(pending+decoder.decode(chunk,{stream:true})).split('\n');
-      pending=lines.pop();
-      if (pending.length>2000000) fail(502,'provider_format');
-      for (const item of lines) await line(item);
-    }
-    await line(pending+decoder.decode());
-  } else await emit(extract(await res.json()));
-  if (!result.trim()) fail(502,'provider_format');
-  return result;
+  c.trace?.({...meta,stage:'response',status:res.status});
+  return readCompletion(res,onDelta,signal,strategy === 'native_tools',options.documentMapping === true);
 }
 
 export async function search(env,query) {

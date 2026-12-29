@@ -1,3 +1,5 @@
+import { meaningfulImageName } from '@/lib/chat-vision';
+import { ImageAttachmentPreview } from './ImageAttachmentPreview';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
@@ -106,13 +108,10 @@ export function MessageBubble({
         <View style={styles.userBubble}>
           {images.length > 0 ? (
             <View style={styles.userImages}>
-              {images.map((img) => (
-                <Image
-                  key={img.file_id}
-                  source={{ uri: resolveUrl(img.content_url) }}
-                  style={styles.userImage}
-                  resizeMode="cover"
-                />
+              {images.map((img, index) => (
+                <ImageAttachmentPreview key={img.file_id} uri={resolveUrl(img.content_url)}
+                  title={meaningfulImageName(img.original_name) || t('attachments.imageNumber',{number:index+1})}
+                  imageStyle={styles.userImage} />
               ))}
             </View>
           ) : null}
@@ -189,6 +188,16 @@ export function MessageBubble({
               compact={hasBody}
             />
           </View>
+        ) : null}
+
+        {message.vision_route?.mode === 'auxiliary' ? (
+          <AppText variant="small" color={colors.textSecondary}>
+            {t('chat.auxiliaryUsed', { model: message.vision_route.model.split('/').at(-1) || message.vision_route.model })}
+          </AppText>
+        ) : null}
+
+        {message.fallback_route?.provider === 'workers_ai' ? (
+          <AppText variant="small" color={colors.textSecondary}>{t('chat.textFallbackUsed')}</AppText>
         ) : null}
 
         {errorLabel ? (
@@ -291,13 +300,10 @@ export function UserBubble({
       <View style={styles.userBubble}>
         {images.length > 0 ? (
           <View style={styles.userImages}>
-            {images.map((img) => (
-              <Image
-                key={img.file_id}
-                source={{ uri: resolveUrl(img.content_url) }}
-                style={styles.userImage}
-                resizeMode="cover"
-              />
+            {images.map((img, index) => (
+              <ImageAttachmentPreview key={img.file_id} uri={resolveUrl(img.content_url)}
+                title={meaningfulImageName(img.original_name) || t('attachments.imageNumber',{number:index+1})}
+                imageStyle={styles.userImage} />
             ))}
           </View>
         ) : null}

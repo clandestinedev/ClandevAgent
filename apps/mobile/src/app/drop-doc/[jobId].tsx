@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { DocumentQuestions, DocumentReferences } from '@/components/dropdoc/DocumentQuestions';
 import { ActivityButton } from '@/components/ui/ActivityButton';
 import { AppText } from '@/components/ui/AppText';
 import { Badge, Card } from '@/components/ui/Card';
@@ -303,7 +304,6 @@ export default function DropDocResultScreen() {
   }
 
   if (active || job.status === 'queued') {
-    const progress = Math.max(0, Math.min(100, job.progress));
     const stageLabel =
       job.status === 'queued'
         ? t('activity.stages.processing')
@@ -338,16 +338,7 @@ export default function DropDocResultScreen() {
             <View style={styles.activityCard}>
               <ActivityStatus label={stageLabel} detail={detail} />
               <View style={{ marginTop: 9, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                {job.status === 'queued' ? (
-                  <Shimmer height={4} style={{ flex: 1 }} />
-                ) : (
-                  <View style={styles.progressTrack}>
-                    <View style={[styles.progressFill, { width: `${Math.max(4, progress)}%` }]} />
-                  </View>
-                )}
-                <AppText variant="mono" color={colors.textSecondary} style={{ fontSize: 10 }}>
-                  {progress}%
-                </AppText>
+                <Shimmer height={4} style={{ flex: 1 }} />
               </View>
             </View>
 
@@ -490,6 +481,20 @@ export default function DropDocResultScreen() {
               )}
             </View>
 
+            {job.coverage && (job.coverage.selected < job.coverage.total || job.references?.length) ? (
+              <Card style={{ gap: 8, marginTop: 8 }}>
+                {job.coverage.selected < job.coverage.total ? (
+                  <AppText variant="small" color={colors.textSecondary}>{t('dropDoc.partialContext', job.coverage)}</AppText>
+                ) : null}
+                <DocumentReferences references={job.references || []} />
+              </Card>
+            ) : null}
+            {job.coverage || Array.isArray(job.questions) ? (
+              <DocumentQuestions key={job.id} job={job}
+                onAnswer={answer => setJob(current => current ? {
+                  ...current, questions: [...(current.questions || []), answer],
+                } : current)} />
+            ) : null}
             {warnings.length > 0 ? (
               <Card style={{ marginTop: 8 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 5 }}>

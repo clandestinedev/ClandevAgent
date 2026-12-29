@@ -19,6 +19,7 @@ from app.db.models import (
     StoredFile,
     User,
 )
+from app.services.ai.base import DOCUMENT_EXECUTION
 
 DEFAULT_CHAT_TITLE = {"id": "Percakapan baru", "en": "New conversation"}
 
@@ -40,6 +41,7 @@ def file_out(file: StoredFile, *, include_url: bool = True) -> dict[str, Any]:
         "kind": file.kind,
         "created_at": file.created_at,
         "content_url": file_url(file.id, file.user_id) if include_url else None,
+        "document": (file.document_data or {}).get("document"),
     }
 
 
@@ -101,6 +103,7 @@ def ai_config_out(config: AIConfig) -> dict[str, Any]:
         "base_url": config.base_url,
         "model_id": config.model_id,
         "capabilities": list(config.capabilities or []),
+        "execution": {"documents": DOCUMENT_EXECUTION, "contextTokens": None},
         "has_api_key": bool(config.api_key_encrypted),
         "is_system": bool(config.is_system),
         "created_at": config.created_at,
@@ -192,7 +195,8 @@ def template_out(template: DocumentTemplate, file: StoredFile) -> dict[str, Any]
     }
 
 
-def drop_doc_job_out(job: DropDocJob, source_file: StoredFile) -> dict[str, Any]:
+def drop_doc_job_out(job: DropDocJob, source_file: StoredFile, *, include_questions: bool = False) -> dict[str, Any]:
+    activity = job.document_activity or {}
     return {
         "id": job.id,
         "status": job.status,
@@ -204,6 +208,9 @@ def drop_doc_job_out(job: DropDocJob, source_file: StoredFile) -> dict[str, Any]
         "template_name": job.template_name,
         "model_config_id": job.model_config_id,
         "result": job.result,
+        "coverage": activity.get("coverage"),
+        "references": activity.get("references", []),
+        "questions": activity.get("questions", []) if include_questions else [],
         "created_at": job.created_at,
         "updated_at": job.updated_at,
     }

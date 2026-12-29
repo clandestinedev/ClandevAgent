@@ -490,7 +490,6 @@ class _AgentFlow:
             summary=_loc(self.locale, "Asking the model for a small work plan…", "Meminta model menyusun rencana kerja…"),
         )
         plan_result: tuple[str, list[dict[str, str]]] | None = None
-        last_error: Exception | None = None
         context_files = build_context_files(self.original)
         for attempt in range(2):
             try:
@@ -515,17 +514,13 @@ class _AgentFlow:
                 parsed = extract_json_object(raw_plan)
                 plan_result = validate_plan(parsed, set(self.original.keys()), self.settings.code_agent_max_operations)
                 break
-            except Exception as exc:  # noqa: BLE001
-                last_error = exc
-                await ctx.log(
-                    _loc(
-                        self.locale,
-                        f"Plan response was not valid tool JSON (attempt {attempt + 1}); asking again.",
-                        f"Respons rencana bukan JSON tool yang valid (percobaan {attempt + 1}); mencoba ulang.",
-                    ),
-                    level="warning",
-                    scope="planner",
-                )
+            except (AgentProtocolError, ProviderError) as exc:
+                code = "agent_invalid_schema" if isinstance(exc, AgentProtocolError) else exc.code
+                if isinstance(exc, ProviderError) and code not in (
+                    "provider_empty_response", "provider_invalid_json", "provider_invalid_envelope", "output_truncated",
+                ):
+                    raise
+                await ctx.log(f"{code} ({attempt + 1}/2)", level="warning", scope="planner")
         if plan_result is None:
             # Provider capability/protocol limitation → regular coding chat fallback.
             limitation = limitation_text(self.locale)

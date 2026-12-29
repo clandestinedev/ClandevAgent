@@ -28,7 +28,7 @@ export function projectPath(raw) {
   return path;
 }
 
-function checkTree(paths) {
+export function checkTree(paths) {
   const seen = new Set();
   const dirs = new Set();
   for (const path of paths) {

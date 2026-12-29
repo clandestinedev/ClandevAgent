@@ -222,12 +222,16 @@ export function CodeActivitySheet({
     if (!run) return;
     // Only copy protocol metadata. Legacy logs may contain source or provider text.
     const { id, correlation_id, status, iterations, duration_ms, logs } = run;
-    const safeCode = (value?: string | null) => value && /^[a-z_]{1,50}$/.test(value) ? value : undefined;
+    const safeCode = (value?: string | null) => value && /^[a-z0-9_]{1,50}$/.test(value) ? value : undefined;
+    const safeModel = (value?: string) => value && /^(?:@cf\/|deepseek\/)[a-z0-9./@_-]{1,100}$/.test(value) ? value : undefined;
     try {
       await Clipboard.setStringAsync(JSON.stringify({ id, correlation_id, status, iterations, duration_ms,
         error: safeCode(run.error),
         events: logs.map(entry => ({ time:entry.ts, stage:safeCode(entry.scope), level:entry.level,
-          provider:safeCode(entry.provider), code:safeCode(entry.code), status:entry.http_status, ms:entry.duration_ms })),
+          provider:safeCode(entry.provider), model:safeModel(entry.model), strategy:safeCode(entry.strategy),
+          phase:safeCode(entry.stage), parameters:entry.parameters?.map(safeCode).filter(Boolean),
+          code:safeCode(entry.code), upstream:safeCode(entry.provider_code), status:entry.http_status, ms:entry.duration_ms,
+          output_tokens:entry.output_tokens, reasoning_tokens:entry.reasoning_tokens })),
       }, null, 2));
       showToast(t('common.copied'), 'success');
     } catch { showToast(t('errors.generic'), 'danger'); }

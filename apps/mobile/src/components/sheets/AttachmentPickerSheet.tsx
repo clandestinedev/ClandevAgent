@@ -13,9 +13,11 @@ export function AttachmentPickerSheet({
   visible,
   onClose,
   onPicked,
+  allowImages = true,
 }: {
   visible: boolean;
   onClose: () => void;
+  allowImages?: boolean;
   onPicked: (files: PickedFile[], kind: 'image' | 'document') => void;
 }) {
   const { t } = useI18n();
@@ -91,7 +93,8 @@ export function AttachmentPickerSheet({
       testID="attachment-picker-sheet"
     >
       <View style={{ gap: 6, marginTop: 2 }}>
-        {Platform.OS!=='web' && <Pressable accessibilityRole="switch" accessibilityState={{checked:front}}
+        {!allowImages ? <AppText color={colors.warning}>{t('chat.errorVision')}</AppText> : null}
+        {allowImages && Platform.OS!=='web' && <Pressable accessibilityRole="switch" accessibilityState={{checked:front}}
           disabled={!!busy} style={{minHeight:44,flexDirection:'row',gap:10,alignItems:'center'}} onPress={()=>setFront(!front)}>
           <Ionicons name="camera-reverse-outline" size={20} color={colors.primaryGlow}/>
           <AppText>{t(front?'attachments.front':'attachments.back')}</AppText>
@@ -101,9 +104,9 @@ export function AttachmentPickerSheet({
             key={opt.key}
             testID={`attachment-option-${opt.key}`}
             accessibilityRole="button"
-            disabled={!!busy}
+            disabled={!!busy || (opt.kind === 'image' && !allowImages)}
             onPress={() => void run(opt.key, opt.fn, opt.kind)}
-            style={({ pressed }) => [styles.option, pressed && { opacity: 0.8 }]}
+            style={({ pressed }) => [styles.option, opt.kind === 'image' && !allowImages && { opacity: 0.5 }, pressed && { opacity: 0.8 }]}
           >
             <View style={styles.iconWrap}>
               {busy === opt.key ? (

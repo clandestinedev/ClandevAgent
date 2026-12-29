@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 LocaleCode = Literal["id", "en"]
 ProviderId = Literal["openai_compatible", "anthropic", "gemini"]
@@ -174,6 +174,7 @@ class AIConfigOut(ORMModel):
     base_url: str
     model_id: str
     capabilities: list[str]
+    execution: dict[str, Any] | None = None
     has_api_key: bool = True
     is_system: bool = False
     created_at: datetime
@@ -199,6 +200,7 @@ class StoredFileOut(BaseModel):
     kind: str
     created_at: datetime
     content_url: str | None = None
+    document: dict[str, Any] | None = None
 
 
 class AttachmentRefOut(BaseModel):
@@ -352,7 +354,7 @@ class TemplateUpdateIn(BaseModel):
 
 class DropDocJobCreateIn(BaseModel):
     source_file_id: uuid.UUID
-    template_id: uuid.UUID
+    template_id: uuid.UUID | None = None
     model_config_id: uuid.UUID
 
 
@@ -382,12 +384,19 @@ class DropDocJobOut(BaseModel):
     template_name: str
     model_config_id: uuid.UUID | None
     result: DropDocResultIn | None
+    coverage: dict[str, int] | None = None
+    references: list[dict[str, str]] = Field(default_factory=list)
+    questions: list[dict[str, Any]] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
 
 
 class DropDocExportIn(BaseModel):
     format: Literal["docx", "pdf"]
+
+
+class DropDocQuestionIn(BaseModel):
+    question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
 
 
 # ---------------------------------------------------------------------------
